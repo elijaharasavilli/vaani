@@ -1,0 +1,32 @@
+import { render } from './preact.js';
+import { html, useState, useEffect, get, post, setLang, whenLocked, Loading, T, oops } from './core.js';
+import { ClinicLogin, Who } from './signin.js';
+import { Desk } from './desk.js';
+import { Doctor } from './doctor.js';
+import { Owner } from './owner.js';
+import { Tv, Door } from './tv.js';
+
+function App() {
+  const [me, setMe] = useState(undefined), [problem, setProblem] = useState(null);
+  const load = async () => {
+    try { const m = await get('/api/me', { quiet: true }); setLang(m.prefs.lang); setProblem(null); setMe(m); } catch (e) {
+      if (e.code === 401) setMe(null);
+      else if (e.kind === 'offline' && location.pathname === '/app') { // the counter still opens without internet
+        try { const m = JSON.parse(localStorage.getItem('vaani.me')); if (m?.person?.role === 'desk') { setLang(m.prefs.lang); setMe(m); return; } } catch { /* nothing kept */ }
+        setProblem(e);
+      } else setProblem(e);
+    }
+  };
+  useEffect(() => { load(); whenLocked((kind) => { if (kind === 'signin') setMe(null); else setMe((m) => (m ? { ...m, person: null } : m)); setLang('en'); }); }, []);
+  useEffect(() => { if (!problem) return; const t = setInterval(load, 4000); return () => clearInterval(t); }, [problem]);
+  if (me === undefined) return html`<div class="app" style="display:block"><${Loading} problem=${problem}/></div>`;
+  if (me === null) return html`<${ClinicLogin} done=${load}/>`;
+  if (location.pathname === '/tv') return html`<${Tv} me=${me}/>`;
+  if (location.pathname === '/door') return html`<${Door} me=${me}/>`;
+  if (!me.person) return html`<${Who} me=${me} done=${load} out=${() => setMe(null)}/>`;
+  const lock = async () => { try { await post('/api/lock'); setLang('en'); await load(); } catch (e) { oops(e); } };
+  const Page = { desk: Desk, doctor: Doctor, owner: Owner }[me.person.role];
+  return html`<${Page} me=${me} lock=${lock} reload=${load} key=${me.person.id}/>`;
+}
+render(html`<${App}/>`, document.getElementById('root'));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

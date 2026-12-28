@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vaani, tokens and slips for clinics</title>
+<meta name="description" content="Patients book by WhatsApp, call or a poster. Their slip prints when they walk in. The doctor writes with a pen, and finds every old slip next time.">
+<link rel="icon" href="/static/img/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/home.css">
+<script type="module" src="/static/js/home.js"></script>
+</head>
+<body>
+<div class="pg">
+  <section class="hero">
+    <header class="w top"><span class="brand"><img src="/static/img/icon.svg" alt="" width="40" height="40">Vaani</span><span style="flex:1"></span>
+      <nav class="navl" aria-label="Main"><a href="#day" data-t="nav1">How it works</a><a href="#doctor" data-t="nav2">For the doctor</a></nav><a class="nvl" href="/app" data-t="signin">Sign in</a></header>
+    <div class="w htext"><h1 data-t="h1">Your whole clinic runs on one slip.</h1><p data-t="lead">Patients book by WhatsApp, a call or the poster at your door. Their slip prints when they walk in. The doctor writes with a pen, and finds every old slip next time.</p><p class="cta"><a class="btn" href="#rush" data-t="rushb">See everybody book at once</a><a class="btn l" href="#day" data-t="how">See how a day goes</a></p></div>
+    <img class="clinic" src="/static/img/day2.webp" width="2000" height="1180" alt="A clinic from above: patients in the waiting room, one medical counter, and two doctors with patients">
+  </section>
+
+  <section class="w gap" id="rush"><div class="rush"><div><h2 data-t="rh">Booking opens. Everybody books in the same second.</h2><p class="mut" data-t="rp">Every call is answered, every message is read, and all of them join one line. First come, first token.</p><button type="button" class="btn" id="go" data-t="go">Open the booking</button><p id="said" class="mut" role="status" aria-live="polite"></p></div><div id="dots" aria-hidden="true"></div></div></section>
+
+  <section class="w gap"><div class="split"><h2 data-t="d1">The front desk sees everyone.</h2><p class="mut" data-t="d2">Who booked, who came, who is late, who is with the doctor, and who still needs tablets. On the laptop you already have.</p></div><img class="lap" src="/static/img/laptop3.webp" loading="lazy" alt="The front desk page on a laptop, and the queue on a phone"></section>
+
+  <section class="w gap" id="day"><h2 data-t="s0">One visit, four small steps.</h2><div class="bento">
+    <article style="--c:5;background:#DDE8FA" class="pad"><h3 data-t="s1">The patient books</h3><p class="mut" data-t="s1p">A WhatsApp message, a normal phone call, or the poster QR. In Tamil, Telugu or English.</p><div class="chat"><p class="me" lang="ta">கார்த்திக் 34</p><p class="it"><b>A14, Karthik</b><span data-t="s1c">Show the QR at the counter</span></p></div></article>
+    <article style="--c:7"><img src="/static/img/counter.webp" loading="lazy" alt="A slip coming out of a printer on the medical counter"><div class="fl"><h3 data-t="s2">The QR is shown, the slip prints</h3><p class="mut" data-t="s2p">Name, age and token are already on it.</p></div></article>
+    <article style="--c:7"><img src="/static/img/doctor.webp" loading="lazy" alt="A doctor's desk with a blank slip, a pen and a stethoscope"><div class="fl"><h3 data-t="s3">The doctor writes as always</h3><p class="mut" data-t="s3p">Same pen, same pad. Nothing to type.</p></div></article>
+    <article style="--c:5;background:#F6EBCF" class="pad"><h3 data-t="s4">Tablets, and home</h3><p style="color:#5F5238" data-t="s4p">The counter keeps one photo of the slip. WhatsApp reminds the patient before the next visit.</p><img class="strips" src="/static/img/strips.webp" loading="lazy" alt="Tablet strips and two medicine boxes"></article></div></section>
+
+  <section class="w gap" id="doctor"><div class="dark"><div class="dt"><h2 data-t="o1">The patient sits down. The doctor already knows.</h2><p data-t="o2">Every old slip in the doctor’s own handwriting, the allergy in red, and a body map the patient marked before coming.</p><p data-t="o3">Old papers pinned at home? The counter scans them once.</p><p data-t="o4">Every doctor has a private page with a PIN. The front desk and the other doctors cannot open it.</p></div><div class="body"><div class="map"><img src="/static/img/body_front.webp" loading="lazy" alt="Body map with both forearms marked"><i style="left:20.5%;top:41%"></i><i style="left:79.5%;top:41%"></i></div></div></div></section>
+
+  <section class="w gap late"><div><h2 data-t="l1">Late? Nobody has to argue.</h2><p class="mut" data-t="l2">Token 5 comes late, so 5 goes right after 6. If many are late, they take turns with the people already waiting.</p></div><ol class="toks"><li><b>6</b><span data-t="in">inside</span></li><li class="r"><b>5</b><span data-t="late">late</span></li><li><b>7</b></li><li class="r"><b>3</b><span data-t="late">late</span></li><li><b>8</b></li></ol></section>
+
+  <section class="w gap"><div class="ask"><h2 data-t="a1">Try it in your clinic first.</h2><p data-t="a2">Your timings, your fee, your paper, your words. You change all of it yourself in Settings. Keep your paper register beside it until you trust it.</p><a class="btn l" href="/app" data-t="signin2">Sign in to your clinic</a></div></section>
+  <footer class="w"><span class="mut" data-t="foot">Vaani, made by Elijah Arasavilli in Chennai. Malar Clinic and its patients are invented.</span><label><span class="mut" data-t="lang">Language</span> <select id="lang"><option value="en">English</option><option value="ta">தமிழ்</option><option value="te">తెలుగు</option></select></label></footer>
+</div>
+</body>
+</html>

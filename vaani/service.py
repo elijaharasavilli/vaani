@@ -1,0 +1,487 @@
+"""Everything that happens in a clinic, from booking to going home."""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as lite_insert
+from sqlalchemy.orm import Session as Db
+
+from . import clock, config, line, messages, security
+from .models import (
+    Clinic,
+    Counter,
+    Leave,
+    Log,
+    Message,
+    Patient,
+    Person,
+    Slip,
+    Visit,
+    Waiting,
+)
+from .settings import ClinicSettings, DoctorSettings, Session, minutes, sessions_on
+
+OPEN = ("booked", "waiting", "inside", "test", "counter")
+ALIVE = (*OPEN, "done")
+
+
+class Problem(Exception):
+    """Something the person can fix. The text is shown to them."""
+
+    def __init__(self, text: str, code: int = 400, kind: str = ""):
+        super().__init__(text)
+        self.text, self.code, self.kind = text, code, kind
+
+
+# ---------------------------------------------------------------- small helpers
+def conf(clinic: Clinic) -> ClinicSettings:
+    return ClinicSettings.model_validate(clinic.settings or {})
+
+
+def doc_conf(doctor: Person) -> DoctorSettings:
+    return DoctorSettings.model_validate(doctor.settings or {})
+
+
+def now_at(clinic: Clinic) -> datetime:
+    return clock.now((clinic.settings or {}).get("timezone", "Asia/Kolkata"))
+
+
+def clean_phone(phone: str) -> str:
+    n = re.sub(r"\D", "", phone or "")
+    if len(n) == 12 and n.startswith("91"):
+        n = n[2:]
+    if len(n) == 11 and n.startswith("0"):
+        n = n[1:]
+    return n
+
+
+def token(doctor: Person, number: int) -> str:
+    return f"{doctor.letter}{number}"
+
+
+def say_time(t: datetime) -> str:
+    return t.strftime("%I:%M %p").lstrip("0")
+
+
+def say_day(d: date) -> str:
+    return f"{d.day} {d.strftime('%b %Y')}"
+
+
+def log(s: Db, clinic_id: int, what: str, now: datetime, person: int | None = None, about: int | None = None,
+        device: str = "", note: str = "") -> None:
+    s.add(Log(clinic_id=clinic_id, what=what, at=now, person_id=person, about_id=about,
+              device=device[:80], note=note[:160]))
+
+
+def doctors_of(s: Db, clinic: Clinic) -> list[Person]:
+    return list(s.scalars(select(Person).where(Person.clinic_id == clinic.id, Person.role == "doctor",
+                                               Person.active).order_by(Person.id)))
+
+
+def doctor_of(s: Db, clinic: Clinic, doctor_id: int) -> Person:
+    d = s.get(Person, doctor_id)
+    if d is None or d.clinic_id != clinic.id or d.role != "doctor" or not d.active:
+        raise Problem("This doctor is not in the clinic", 404)
+    return d
+
+
+def visit_of(s: Db, clinic: Clinic, visit_id: int) -> Visit:
+    v = s.get(Visit, visit_id)
+    if v is None or v.clinic_id != clinic.id:
+        raise Problem("This token was not found", 404)
+    return v
+
+
+def session_now(clinic: Clinic, doctor: Person, now: datetime) -> tuple[Session | None, bool]:
+    """The session that is running, else the next one today, else today's last one. True when running."""
+    todays = sessions_on(now.date(), conf(clinic), doc_conf(doctor))
+    at = now.hour * 60 + now.minute
+    for x in todays:
+        if at < minutes(x.end) + 180 and not any(minutes(y.start) - 60 <= at for y in todays if minutes(y.start) > minutes(x.start)):
+            return x, at >= minutes(x.start)
+    return (todays[-1], True) if todays else (None, False)
+
+
+def visits(s: Db, doctor: Person, day: date, session: str | None = None) -> list[Visit]:
+    q = select(Visit).where(Visit.doctor_id == doctor.id, Visit.day == day)
+    if session:
+        q = q.where(Visit.session == session)
+    return list(s.scalars(q.order_by(Visit.number)))
+
+
+def on_leave(s: Db, doctor: Person, day: date) -> bool:
+    return s.get(Leave, (doctor.id, day)) is not None
+
+
+def counter_row(s: Db, doctor: Person, day: date, session: str) -> Counter:
+    key = dict(doctor_id=doctor.id, day=day, session=session)
+    make = pg_insert if s.get_bind().dialect.name == "postgresql" else lite_insert
+    s.execute(make(Counter).values(**key, last=0, late_minutes=0).on_conflict_do_nothing())
+    return s.get_one(Counter, (doctor.id, day, session), populate_existing=True)
+
+
+# ---------------------------------------------------------------- messages
+def testing() -> bool:
+    return config.MESSAGE_MODE != "live"
+
+
+def tell(s: Db, clinic: Clinic, v: Visit, kind: str, now: datetime, media: str = "", **values) -> None:
+    p = v.patient
+    if not p.phone:
+        return
+    doctor = s.get_one(Person, v.doctor_id)
+    lang = p.lang
+    text = messages.write(
+        kind, lang, conf(clinic).texts, clinic=(clinic.names or {}).get(lang) or clinic.name, name=p.name,
+        doctor=(doctor.names or {}).get(lang) or doctor.name, token=token(doctor, v.number),
+        **({"date": say_day(v.day), "time": say_time(v.come_at), "link": f"{config.PUBLIC_URL}/t/{v.code}"} | values))
+    s.add(Message(clinic_id=clinic.id, patient_id=p.id, visit_id=v.id, phone=p.phone, kind=kind, text=text, media=media,
+                  state="test" if testing() else "waiting", at=now))
+
+
+# ---------------------------------------------------------------- booking
+def booking_opens(day: date, clinic: ClinicSettings) -> datetime:
+    b = clinic.booking
+    return datetime.combine(day - timedelta(days=b.open_days_before), datetime.strptime(b.open_time, "%H:%M").time())
+
+
+def places(s: Db, clinic: Clinic, doctor: Person, day: date, x: Session) -> dict:
+    """What a person sees before booking: open or not, how many booked, about what time."""
+    c, now = conf(clinic), now_at(clinic)
+    per = doc_conf(doctor).minutes_per_patient or c.queue.minutes_per_patient
+    most = doc_conf(doctor).most or c.booking.most
+    alive = s.scalar(select(func.count()).where(Visit.doctor_id == doctor.id, Visit.day == day, Visit.session == x.id,
+                                                Visit.state.in_((*ALIVE, "missed")))) or 0
+    start = datetime.combine(day, datetime.strptime(x.start, "%H:%M").time())
+    end = datetime.combine(day, datetime.strptime(x.end, "%H:%M").time())
+    row = s.get(Counter, (doctor.id, day, x.id))
+    late = row.late_minutes if row else 0
+    come = max(start + timedelta(minutes=late + alive * per), now)
+    come -= timedelta(minutes=come.minute % 5, seconds=come.second)
+    return {"booked": alive, "most": most, "opens": booking_opens(day, c),
+            "closes": end - timedelta(minutes=c.booking.close_before_end), "come_at": max(come, start), "ends": end}
+
+
+def find_patient(s: Db, clinic: Clinic, name: str, phone: str, age: int | None, sex: str, lang: str,
+                 now: datetime) -> Patient:
+    name = " ".join(name.split())[:80]
+    if not name:
+        raise Problem("Please give the patient's name")
+    phone = clean_phone(phone)
+    if phone and not 7 <= len(phone) <= 15:
+        raise Problem("This phone number is not complete")
+    if phone:
+        for p in s.scalars(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == phone)):
+            if p.name.casefold() == name.casefold():
+                p.age, p.sex = age if age is not None else p.age, sex or p.sex
+                return p
+    p = Patient(clinic_id=clinic.id, name=name, phone=phone, age=age, sex=sex, lang=lang, created=now)
+    s.add(p)
+    s.flush()
+    return p
+
+
+def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, source: str, *, name: str = "",
+         phone: str = "", age: int | None = None, sex: str = "", lang: str = "ta", reason: str = "",
+         patient: Patient | None = None) -> tuple[Visit, bool]:
+    """Gives the next token. Returns (visit, new). The same patient asking twice gets the same token."""
+    c, now = conf(clinic), now_at(clinic)
+    doctor = doctor_of(s, clinic, doctor_id)
+    x = next((y for y in sessions_on(day, c, doc_conf(doctor)) if y.id == session_id), None)
+    if x is None:
+        raise Problem("The doctor is not here at that time", 409, "closed")
+    if on_leave(s, doctor, day):
+        raise Problem(f"{doctor.name} is on leave on {say_day(day)}", 409, "leave")
+    staff = source == "walkin"
+    b = c.booking
+    if not staff:
+        if not {"whatsapp": b.whatsapp, "call": b.calls, "online": b.online}.get(source, False):
+            raise Problem("This way of booking is switched off", 409, "off")
+        if b.paused:
+            raise Problem("Booking is paused now. Please ask the clinic", 409, "paused")
+    row = counter_row(s, doctor, day, x.id)     # also locks this line until we are finished (Postgres)
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == day,
+                                        Counter.session == x.id).with_for_update())
+        s.refresh(row)
+    p = places(s, clinic, doctor, day, x)
+    if p["ends"] <= now:
+        raise Problem("This session is over", 409, "over")
+    if not staff:
+        if now < p["opens"]:
+            raise Problem(f"Booking opens on {say_day(p['opens'].date())} at {say_time(p['opens'])}", 409, "early")
+        if now >= p["closes"]:
+            raise Problem("Booking is closed for this session", 409, "over")
+    if patient is None:
+        patient = find_patient(s, clinic, name, phone, age, sex, lang, now)
+    same = s.scalar(select(Visit).where(Visit.patient_id == patient.id, Visit.doctor_id == doctor.id, Visit.day == day,
+                                        Visit.session == x.id, Visit.state.in_(OPEN)))
+    if same:
+        return same, False
+    if not staff:
+        if p["booked"] >= p["most"] - b.keep_walkin:
+            raise Problem("All tokens are booked for this session", 409, "full")
+        if source == "online" and b.online_most is not None:
+            online = s.scalar(select(func.count()).where(Visit.doctor_id == doctor.id, Visit.day == day,
+                                                         Visit.session == x.id, Visit.source == "online",
+                                                         Visit.state.in_(ALIVE))) or 0
+            if online >= b.online_most:
+                raise Problem("All online tokens are booked for this session", 409, "full")
+    number = s.execute(update(Counter).where(Counter.doctor_id == doctor.id, Counter.day == day, Counter.session == x.id)
+                       .values(last=Counter.last + 1).returning(Counter.last)).scalar_one()
+    v = Visit(code=security.code(), clinic_id=clinic.id, doctor_id=doctor.id, patient=patient, day=day, session=x.id,
+              number=number, source=source, state="booked", lane=line.ONTIME, urgent=False, reason=reason[:300], marks=[],
+              booked_at=now, come_at=p["come_at"], told_come=False, paid_by="", tablets="", reminded=False)
+    s.add(v)
+    s.flush()
+    tell(s, clinic, v, "booked", now)
+    return v, True
+
+
+def cancel(s: Db, clinic: Clinic, v: Visit, tell_patient: bool = True) -> None:
+    if v.state not in ("booked", "waiting"):
+        raise Problem("This token can no longer be cancelled", 409)
+    v.state = "cancelled"
+    if tell_patient:
+        tell(s, clinic, v, "cancelled", now_at(clinic))
+    s.flush()
+    fill_place(s, clinic, v)
+
+
+def join_waiting(s: Db, clinic: Clinic, doctor_id: int, day: date, session: str, source: str, *, name: str, phone: str,
+                 age: int | None, sex: str, lang: str) -> int:
+    """Puts a person on the waiting list and returns the place in it."""
+    now = now_at(clinic)
+    doctor = doctor_of(s, clinic, doctor_id)
+    if session not in {x.id for x in sessions_on(day, conf(clinic), doc_conf(doctor))}:
+        raise Problem("The doctor is not here at that time", 409, "closed")
+    p = find_patient(s, clinic, name, phone, age, sex, lang, now)
+    rows = list(s.scalars(select(Waiting).where(Waiting.doctor_id == doctor.id, Waiting.day == day, Waiting.session == session,
+                                                Waiting.given.is_(False)).order_by(Waiting.id)))
+    for n, w in enumerate(rows, 1):
+        if w.patient_id == p.id:
+            return n
+    s.add(Waiting(clinic_id=clinic.id, doctor_id=doctor.id, patient_id=p.id, day=day, session=session, source=source, at=now, given=False))
+    s.flush()
+    return len(rows) + 1
+
+
+def fill_place(s: Db, clinic: Clinic, v: Visit) -> Visit | None:
+    """Somebody cancelled: the first person on the waiting list gets a token, and a message."""
+    rows = s.scalars(select(Waiting).where(Waiting.doctor_id == v.doctor_id, Waiting.day == v.day, Waiting.session == v.session,
+                                           Waiting.given.is_(False)).order_by(Waiting.id))
+    for w in rows:
+        try:
+            got, new = book(s, clinic, w.doctor_id, w.day, w.session, w.source, patient=s.get_one(Patient, w.patient_id))
+        except Problem:
+            return None                 # still full, over, or on leave
+        w.given = True
+        if new:
+            got.filled = True
+            return got
+    return None
+
+
+def where(s: Db, clinic: Clinic, v: Visit) -> dict:
+    """What one patient may know about the queue: tokens only, never another person's name."""
+    now = now_at(clinic)
+    d = s.get_one(Person, v.doctor_id)
+    x, running = session_now(clinic, d, now)
+    here = v.day == now.date() and x is not None and x.id == v.session
+    out = {"token": token(d, v.number), "state": v.state, "running": False, "before": 0, "inside": None, "time": say_time(v.come_at)}
+    if not here or v.state not in ("booked", "waiting"):
+        return out
+    todays = visits(s, d, v.day, v.session)
+    ahead, cur, per = the_line(s, clinic, d, todays), inside(todays), pace(clinic, d, todays)
+    if v.state == "waiting":
+        before = next(i for i, w in enumerate(ahead) if w.id == v.id)
+    else:                               # not here yet: everybody who is here and before, and people who still come before
+        before = len([w for w in ahead if w.number < v.number or w.lane == line.LATE]) + \
+            len([w for w in todays if w.state == "booked" and w.number < v.number and w.come_at >= now])
+    left = max(0.0, per - (now - cur.called_at).total_seconds() / 60) if cur else 0.0
+    out |= {"running": running and bool(cur or ahead), "before": before, "inside": token(d, cur.number) if cur else None}
+    if out["running"]:
+        out["time"] = say_time(now + timedelta(minutes=left + before * per))
+    return out
+
+
+# ---------------------------------------------------------------- at the counter
+def arrive(s: Db, clinic: Clinic, v: Visit) -> None:
+    """The slip prints, and the patient joins the queue."""
+    now = now_at(clinic)
+    if v.state == "waiting":
+        raise Problem("Already arrived", 409, "already")
+    if v.state not in ("booked", "missed"):
+        raise Problem("This token is already used", 409, "used")
+    if v.day != now.date():
+        raise Problem(f"This token is for {say_day(v.day)}", 409, "day")
+    called = s.scalar(select(func.max(Visit.number)).where(
+        Visit.doctor_id == v.doctor_id, Visit.day == v.day, Visit.session == v.session, Visit.called_at.is_not(None)))
+    v.lane = line.LATE if called and v.number < called else line.ONTIME
+    v.state, v.arrived_at = "waiting", now
+
+
+def undo_arrive(v: Visit) -> None:
+    if v.state != "waiting" or v.called_at:
+        raise Problem("The doctor has already seen this patient", 409)
+    v.state, v.arrived_at, v.lane, v.urgent = "booked", None, line.ONTIME, False
+
+
+def fee_for(s: Db, v: Visit) -> int:
+    d = doc_conf(s.get_one(Person, v.doctor_id))
+    last = s.scalar(select(func.max(Visit.day)).where(Visit.patient_id == v.patient_id, Visit.doctor_id == v.doctor_id,
+                                                      Visit.state == "done", Visit.id != v.id, Visit.day <= v.day))
+    if last and d.free_days and (v.day - last).days <= d.free_days:
+        return 0
+    return d.follow_up_fee if last and d.follow_up_fee is not None else d.fee
+
+
+def finish(s: Db, clinic: Clinic, v: Visit, fee: int, paid_by: str, next_visit: date | None, tablets: str) -> None:
+    now = now_at(clinic)
+    if v.state != "counter":
+        raise Problem("The doctor has not finished with this patient", 409)
+    if next_visit and next_visit <= v.day:
+        raise Problem("The next visit must be after today")
+    v.fee, v.paid_by, v.next_visit, v.tablets = fee, paid_by if fee else "free", next_visit, tablets
+    v.state, v.done_at, v.reminded = "done", now, False
+    photo = s.scalar(select(Slip).where(Slip.visit_id == v.id, Slip.kind == "slip").order_by(Slip.id.desc()))
+    if photo and conf(clinic).visit.patient_gets_slip:
+        tell(s, clinic, v, "slip", now, media=photo.file)
+
+
+def undo_finish(s: Db, v: Visit) -> None:
+    if v.state != "done":
+        raise Problem("This patient is not finished", 409)
+    v.state, v.done_at, v.fee, v.paid_by, v.next_visit, v.tablets = "counter", None, None, "", None, ""
+    for m in s.scalars(select(Message).where(Message.visit_id == v.id, Message.kind == "slip", Message.state != "sent")):
+        s.delete(m)
+
+
+# ---------------------------------------------------------------- the line
+def the_line(s: Db, clinic: Clinic, doctor: Person, all_visits: list[Visit]) -> list[Visit]:
+    # someone who came back from a test waits again, so their old call does not count as the last turn
+    seen = [v for v in all_visits if v.called_at and not v.urgent and v.state != "waiting"]
+    last = max(seen, key=lambda v: v.called_at).lane if seen else line.ONTIME
+    wait = {v.id: v for v in all_visits if v.state == "waiting"}
+    ids = line.order([line.Waiting(v.id, v.number, v.arrived_at.timestamp(), v.lane, v.urgent) for v in wait.values()],
+                     last, conf(clinic).queue.late_rule)
+    return [wait[w.id] for w in ids]
+
+
+def pace(clinic: Clinic, doctor: Person, all_visits: list[Visit]) -> float:
+    q = conf(clinic).queue
+    done = sorted((v for v in all_visits if v.out_at and v.called_at), key=lambda v: v.out_at)
+    return line.speed([(v.out_at - v.called_at).total_seconds() / 60 for v in done],
+                      doc_conf(doctor).minutes_per_patient or q.minutes_per_patient, q.learn_speed)
+
+
+def inside(all_visits: list[Visit]) -> Visit | None:
+    return next((v for v in all_visits if v.state == "inside"), None)
+
+
+def call_next(s: Db, clinic: Clinic, doctor: Person, expect: int | None) -> Visit | None:
+    """Current patient goes to the counter, the next one comes in.
+
+    `expect` is the visit the doctor sees on the screen. A second press of the same button finds
+    another patient inside and does nothing, so nobody is skipped by a double press.
+    """
+    now = now_at(clinic)
+    x, _ = session_now(clinic, doctor, now)
+    if x is None:
+        raise Problem("There is no session today", 409)
+    counter_row(s, doctor, now.date(), x.id)
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == now.date(),
+                                        Counter.session == x.id).with_for_update())
+    todays = visits(s, doctor, now.date(), x.id)
+    cur = inside(todays)
+    if (cur.id if cur else None) != expect:
+        return cur
+    if cur:
+        cur.state, cur.out_at = "counter", now
+    ahead = the_line(s, clinic, doctor, todays)
+    if ahead:
+        n = ahead[0]
+        n.state, n.called_at, n.out_at = "inside", now, None
+        s.flush()
+        come_now(s, clinic, doctor, todays, now)
+        return n
+    return None
+
+
+def come_now(s: Db, clinic: Clinic, doctor: Person, todays: list[Visit], now: datetime) -> None:
+    n = conf(clinic).queue.come_now_before
+    ahead = [v.id for v in the_line(s, clinic, doctor, todays)]
+    top = max((v.number for v in todays if v.called_at), default=0)
+    away = [v for v in todays if v.state == "booked" and v.number > top]
+    for i, v in enumerate(away):
+        before = len([w for w in todays if w.id in ahead and (w.number < v.number or w.lane == line.LATE)]) + i
+        if before > n:
+            break
+        if not v.told_come:
+            v.told_come = True
+            tell(s, clinic, v, "come_now", now, before=before)
+
+
+def bring_back(s: Db, clinic: Clinic, doctor: Person) -> Visit:
+    """Undo the last Next."""
+    now = now_at(clinic)
+    x, _ = session_now(clinic, doctor, now)
+    todays = visits(s, doctor, now.date(), x.id) if x else []
+    out = [v for v in todays if v.out_at]
+    last = max(out, key=lambda v: (v.out_at, v.called_at)) if out else None
+    if last is None or last.state != "counter":
+        raise Problem("The last patient has already gone home", 409)
+    cur = inside(todays)
+    if cur:
+        cur.state, cur.called_at = "waiting", None
+    last.state, last.out_at = "inside", None
+    return last
+
+
+def send_for_test(s: Db, clinic: Clinic, doctor: Person, v: Visit) -> None:
+    if v.state != "inside" or v.doctor_id != doctor.id:
+        raise Problem("This patient is not inside", 409)
+    v.state, v.out_at = "test", now_at(clinic)
+
+
+def back_from_test(clinic: Clinic, v: Visit) -> None:
+    if v.state != "test":
+        raise Problem("This patient was not sent for a test", 409)
+    v.state, v.arrived_at, v.lane = "waiting", now_at(clinic), line.LATE
+
+
+def running_late(s: Db, clinic: Clinic, doctor: Person, mins: int) -> int:
+    """Sets how late the doctor is, and tells everybody who has not come yet."""
+    now = now_at(clinic)
+    x, _ = session_now(clinic, doctor, now)
+    if x is None:
+        raise Problem("There is no session today", 409)
+    row = counter_row(s, doctor, now.date(), x.id)
+    change = mins - row.late_minutes
+    row.late_minutes = mins
+    told = 0
+    for v in visits(s, doctor, now.date(), x.id):
+        if v.state == "booked":
+            v.come_at += timedelta(minutes=change)
+            if change > 0:
+                tell(s, clinic, v, "late", now, minutes=mins)
+                told += 1
+    return told
+
+
+def leave(s: Db, clinic: Clinic, doctor: Person, day: date, confirm: bool) -> int:
+    """How many patients a leave touches. With confirm, the tokens are cancelled and everybody is told."""
+    now = now_at(clinic)
+    if day < now.date():
+        raise Problem("This day is over")
+    booked = [v for v in visits(s, doctor, day) if v.state == "booked"]
+    if confirm and not on_leave(s, doctor, day):
+        s.add(Leave(doctor_id=doctor.id, day=day))
+        for v in booked:
+            v.state = "cancelled"
+            tell(s, clinic, v, "leave", now)
+    return len(booked)

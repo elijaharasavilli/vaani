@@ -1,0 +1,54 @@
+"""What patients read, in their own language. A clinic can change every line in Settings.
+
+No message ever names an illness or a tablet.
+"""
+from __future__ import annotations
+
+import re
+
+WORDS: dict[str, dict[str, str]] = {
+    "booked": {
+        "en": "{clinic}\nToken {token}, {name}\n{doctor}\n{date}, come at {time}\nShow the QR at the counter.\nSee the queue live: {link}",
+        "ta": "{clinic}\nடோக்கன் {token}, {name}\n{doctor}\n{date}, {time} மணிக்கு வாருங்கள்\nQR-ஐ கவுண்டரில் காட்டவும்.\nவரிசையை நேரலையில் பாருங்கள்: {link}",
+        "te": "{clinic}\nటోకెన్ {token}, {name}\n{doctor}\n{date}, {time} కు రండి\nQR ను కౌంటర్‌లో చూపండి.\nక్యూ లైవ్‌లో చూడండి: {link}"},
+    "come_now": {
+        "en": "{name}, please come now. {before} people are before you. Token {token}, {clinic}.",
+        "ta": "{name}, இப்போது வாருங்கள். உங்களுக்கு முன் {before} பேர். டோக்கன் {token}, {clinic}.",
+        "te": "{name}, ఇప్పుడు రండి. మీ ముందు {before} మంది ఉన్నారు. టోకెన్ {token}, {clinic}."},
+    "late": {
+        "en": "{doctor} is late by {minutes} minutes. Token {token}: please come at {time}. {clinic}",
+        "ta": "{doctor} {minutes} நிமிடம் தாமதம். டோக்கன் {token}: {time} மணிக்கு வாருங்கள். {clinic}",
+        "te": "{doctor} {minutes} నిమిషాలు ఆలస్యం. టోకెన్ {token}: {time} కు రండి. {clinic}"},
+    "leave": {
+        "en": "{doctor} is on leave on {date}. Your token {token} is cancelled. To choose another day, reply BOOK. {clinic}",
+        "ta": "{doctor} {date} அன்று விடுமுறை. உங்கள் டோக்கன் {token} ரத்து. வேறு நாள் தேர்வு செய்ய BOOK என்று பதில் அனுப்புங்கள். {clinic}",
+        "te": "{doctor} {date} న సెలవులో ఉన్నారు. మీ టోకెన్ {token} రద్దయింది. వేరే రోజు కోసం BOOK అని రిప్లై ఇవ్వండి. {clinic}"},
+    "cancelled": {
+        "en": "Token {token} on {date} is cancelled. {clinic}",
+        "ta": "{date} டோக்கன் {token} ரத்து செய்யப்பட்டது. {clinic}",
+        "te": "{date} టోకెన్ {token} రద్దయింది. {clinic}"},
+    "slip": {
+        "en": "{name}, this is a photo of your slip of {date}. {clinic}",
+        "ta": "{name}, இது உங்கள் {date} சீட்டின் போட்டோ. {clinic}",
+        "te": "{name}, ఇది మీ {date} చీటీ ఫోటో. {clinic}"},
+    "reminder": {
+        "en": "{name}, your next visit to {doctor} is on {date}. Reply BOOK for a token. {clinic}",
+        "ta": "{name}, {doctor} அவர்களிடம் உங்கள் அடுத்த வருகை {date}. டோக்கனுக்கு BOOK என்று பதில் அனுப்புங்கள். {clinic}",
+        "te": "{name}, {doctor} దగ్గర మీ తర్వాతి విజిట్ {date}. టోకెన్ కోసం BOOK అని రిప్లై ఇవ్వండి. {clinic}"},
+    "missed": {
+        "en": "{name}, we did not see you today. Reply BOOK for another token. {clinic}",
+        "ta": "{name}, இன்று நீங்கள் வரவில்லை. வேறு டோக்கனுக்கு BOOK என்று பதில் அனுப்புங்கள். {clinic}",
+        "te": "{name}, ఈరోజు మీరు రాలేదు. వేరే టోకెన్ కోసం BOOK అని రిప్లై ఇవ్వండి. {clinic}"},
+}
+
+
+def allowed(key: str) -> set[str]:
+    if key not in WORDS:
+        raise ValueError(f"Unknown message: {key}")
+    return set(re.findall(r"\{(\w+)\}", WORDS[key]["en"]))
+
+
+def write(key: str, lang: str, texts: dict, **values) -> str:
+    own = (texts.get(key) or {}).get(lang)
+    text = own or WORDS[key].get(lang) or WORDS[key]["en"]
+    return re.sub(r"\{(\w+)\}", lambda m: str(values.get(m[1], "")), text)
