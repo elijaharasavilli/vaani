@@ -9,7 +9,6 @@ from typing import Annotated, Literal
 
 import segno
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 
@@ -230,7 +229,7 @@ def reference_get(doctor: int, w: Me):
     path = ref_path(w, doctor)
     if not path.exists():
         raise Problem("Not found", 404)
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return Response(photos.read(f"{w.clinic.id}/{path.name}"), media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 # ---------------------------------------------------------------- reports

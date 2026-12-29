@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import io
 import secrets
+from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
-from . import config
+from . import config, vault
 
 SHARP = 11          # below this, handwriting is hard to read
 Image.MAX_IMAGE_PIXELS = 60_000_000
@@ -55,5 +56,27 @@ def save(raw: bytes, clinic_id: int, name: str | None = None) -> tuple[str, bool
     folder = config.FILES / str(clinic_id)
     folder.mkdir(parents=True, exist_ok=True)
     name = f"{clinic_id}/{name or secrets.token_hex(16)}.jpg"
-    im.save(config.FILES / name, "JPEG", quality=84, optimize=True)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=84, optimize=True)
+    (config.FILES / name).write_bytes(vault.seal(out.getvalue()))
     return name, blurred
+
+
+def path_of(name: str) -> Path | None:
+    path = (config.FILES / name).resolve()
+    return path if path.is_relative_to(config.FILES.resolve()) and path.is_file() else None
+
+
+def read(name: str) -> bytes | None:
+    path = path_of(name)
+    return vault.unseal(path.read_bytes()) if path else None
+
+
+def remove(names: list[str]) -> None:
+    """Also from the second backup place, so deleted means deleted."""
+    for name in names:
+        path = path_of(name)
+        if path:
+            path.unlink()
+        if config.BACKUP_DIR:
+            (config.BACKUP_DIR / "files" / name).unlink(missing_ok=True)

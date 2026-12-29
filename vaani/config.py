@@ -13,6 +13,8 @@ FILES.mkdir(exist_ok=True)
 
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA / 'vaani.db'}")
 PUBLIC_URL = os.environ.get("VAANI_PUBLIC_URL", "http://localhost:8000").rstrip("/")
+_second = os.environ.get("VAANI_BACKUP_DIR", "").strip()
+BACKUP_DIR = Path(_second) if _second else None       # another drive or a synced folder
 # "test" writes every message to the outbox and sends nothing.
 MESSAGE_MODE = os.environ.get("VAANI_MESSAGE_MODE", "test")
 # The demo shows codes on the screen, because no real message goes out. Never switch it on for a real clinic.

@@ -86,6 +86,7 @@ class Features(Base):
     body_map: bool = True
     door_checkin: bool = False
     first_form: bool = False
+    ask_consent: bool = True             # ask once if the clinic may keep photos of the slips
 
 
 class Screen(Base):

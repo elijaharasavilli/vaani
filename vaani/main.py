@@ -12,8 +12,10 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, config, db, jobs
 from .admin import admin
 from .api import api
+from .camera import camera
 from .owner import owner, phone_api
 from .public import open_api
+from .records import records
 from .service import Problem
 from .whatsapp import hook
 
@@ -31,7 +33,7 @@ async def life(_: FastAPI):
 
 
 app = FastAPI(title="Vaani", version=__version__, lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-for part in (api, owner, phone_api, open_api, admin, hook):
+for part in (api, records, owner, phone_api, open_api, camera, admin, hook):
     app.include_router(part)
 
 
@@ -85,6 +87,11 @@ def home():
 @app.get("/door")
 def app_page():
     return FileResponse(STATIC / "app.html")
+
+
+@app.get("/cam")
+def camera_page():
+    return FileResponse(STATIC / "cam.html")
 
 
 @app.get("/b/{code}")

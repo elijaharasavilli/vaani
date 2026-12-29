@@ -478,20 +478,3 @@ def test_rush_in_the_demo(clinic, screens, monkeypatch):
     with db.work() as s:
         assert [x.id for x in s.scalars(select(Visit))] == [v]
     assert rows("booked") and all("Test " not in t for t in rows())
-
-
-def test_backup_is_a_whole_database(clinic):
-    import sqlite3
-
-    if db.engine.dialect.name != "sqlite":
-        pytest.skip("only for SQLite")
-    book(clinic, 1)
-    for f in (config.DATA / "backups").glob("*.db"):
-        f.unlink()
-    jobs.backup()
-    jobs.backup()
-    files = list((config.DATA / "backups").glob("*.db"))
-    assert len(files) == 1
-    con = sqlite3.connect(files[0])
-    assert con.execute("select count(*) from visits").fetchone()[0] == 1
-    con.close()

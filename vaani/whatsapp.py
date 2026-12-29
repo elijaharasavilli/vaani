@@ -52,9 +52,8 @@ def send_waiting(client: httpx.Client, most: int = 40) -> int:
                 body: dict = {"messaging_product": "whatsapp", "to": e164(phone)}
                 if last and now - last < timedelta(hours=24):
                     if media and media != "photo":
-                        with open(config.FILES / media, "rb") as f:
-                            up = client.post(f"{config.WA_URL}/{number}/media", headers=headers(), data={"messaging_product": "whatsapp"},
-                                             files={"file": ("slip.jpg", f, "image/jpeg")})
+                        up = client.post(f"{config.WA_URL}/{number}/media", headers=headers(), data={"messaging_product": "whatsapp"},
+                                         files={"file": ("slip.jpg", photos.read(media) or b"", "image/jpeg")})
                         up.raise_for_status()
                         body |= {"type": "image", "image": {"id": up.json()["id"], "caption": text}}
                     else:

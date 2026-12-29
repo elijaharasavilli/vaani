@@ -33,7 +33,7 @@ export function Paper({ d, mm = '1mm', ghost = false, pick, grab, on }) {
   const parts = {
     clinic: () => html`<span style=${`display:block;font-size:${S(6)};line-height:1;font-weight:700;color:${color('clinic', G)}`}>${d.clinic}</span>${(d.names?.ta || d.names?.te) && html`<span style=${`display:block;font-size:${S(2.9)};margin-top:${S(0.6)};color:${color('clinic', G)}`}>${d.names.ta || d.names.te}</span>`}`,
     doctor: () => html`<span style=${`display:block;font-size:${S(3.2)};line-height:1.35;color:${color('doctor', '#10231F')}`}>${d.doctor}${d.reg && html`<br/>${'Reg. No. ' + d.reg}`}</span>`,
-    token: () => html`<span style=${`display:block;min-width:${S(20)};text-align:center;font-size:${S(10)};line-height:1;font-weight:700;padding:${S(2.2)} ${S(2.5)};border:${S(0.6)} solid ${color('token', '#10231F')};border-radius:${S(2)};color:${color('token', '#10231F')}`}>${d.token}</span>`,
+    token: () => html`<span style=${`display:block;min-width:${S(20)};text-align:center;font-size:${S(d.token.length > 3 ? 7.4 : 10)};line-height:${d.token.length > 3 ? 1.35 : 1};font-weight:700;padding:${S(2.2)} ${S(2.5)};border:${S(0.6)} solid ${color('token', '#10231F')};border-radius:${S(2)};color:${color('token', '#10231F')}`}>${d.token}</span>`,
     name: () => html`<span style=${`display:block;font-size:${S(d.name.length > 22 ? 4 : 5.4)};line-height:1.2;font-weight:700;color:${color('name', '#10231F')}`}>${d.name}</span>`,
     age: () => html`<span style=${`font-size:${S(3.8)};color:${color('age', '#10231F')}`}>${d.age}</span>`,
     date: () => html`<span style=${`font-size:${S(3.8)};color:${color('date', '#10231F')}`}>${d.date}</span>`,

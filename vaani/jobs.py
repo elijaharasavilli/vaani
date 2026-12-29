@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import closing
 from datetime import datetime, timedelta
 
 import httpx
 from sqlalchemy import delete, select
 
-from . import config, db, live, reports, service, whatsapp
-from .models import Clinic, Code, Device, Log, Message, Person, Visit
+from . import backup, config, db, live, photos, records, reports, service, whatsapp
+from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Person, Visit
 from .settings import minutes, sessions_on
 
 log = logging.getLogger("vaani.jobs")
@@ -81,8 +80,10 @@ def once() -> int:
                 now = service.now_at(clinic)
                 closed = close_sessions(s, clinic, now)
                 n = closed + reminders(s, clinic, now) + daily_numbers(s, clinic, now)
+                s.execute(delete(Camera).where(Camera.clinic_id == cid, Camera.ends < now))
                 s.execute(delete(Device).where(Device.clinic_id == cid, Device.seen < now - timedelta(days=180)))
                 s.execute(delete(Code).where(Code.ends < now - timedelta(days=1)))
+            n += forget(cid, now)
             total += n
             if closed:
                 live.ring(cid)
@@ -91,18 +92,13 @@ def once() -> int:
     return total
 
 
-def backup() -> None:
-    """One copy of the database a day, the last 14 are kept. Postgres has its own backup, see README."""
-    if db.engine is None or db.engine.dialect.name != "sqlite":
-        return
-    folder = config.DATA / "backups"
-    folder.mkdir(exist_ok=True)
-    today = folder / f"vaani-{datetime.now():%Y-%m-%d}.db"
-    if not today.exists():
-        with closing(db.engine.raw_connection()) as con:
-            con.execute("VACUUM INTO ?", (str(today),))
-        for old in sorted(folder.glob("vaani-*.db"))[:-14]:
-            old.unlink()
+def forget(cid: int, now: datetime) -> int:
+    """Patients whose data a doctor asked to delete, after the week of waiting."""
+    with db.work() as s:
+        due = list(s.scalars(select(Forget).join(Person, Forget.doctor_id == Person.id).where(Person.clinic_id == cid, Forget.on <= now.date())))
+        files = [name for f in due for name in records.forget_now(s, f)]
+    photos.remove(files)                # only after the database is saved
+    return len(due)
 
 
 async def forever() -> None:
@@ -114,7 +110,7 @@ async def forever() -> None:
                 if now - last > 45:
                     last = now
                     await asyncio.to_thread(once)
-                    await asyncio.to_thread(backup)
+                    await asyncio.to_thread(backup.make)
                 if config.MESSAGE_MODE == "live":
                     await asyncio.to_thread(whatsapp.send_waiting, client)
             except Exception:

@@ -136,7 +136,10 @@ def seed(password: str = "malar-demo-1", pin: str = "2580", quiet: bool = False)
         history(s, clinic, people[:2], past, real, rnd)
         # today, played through the real rules minute by minute
         day, sid = start.date(), "s1"
-        clock.fixed = start - timedelta(minutes=40)
+
+        def at(t: datetime) -> datetime:                    # never yesterday and never the future, even at midnight
+            return max(midnight, min(t, real))
+        clock.fixed = at(start - timedelta(minutes=40))
         made: dict[int, list[Visit]] = {kavitha.id: [], senthil.id: []}
         for i, p in enumerate(pats):
             doc = kavitha if (i < 20 and p.name != "Mani") else senthil
@@ -155,22 +158,29 @@ def seed(password: str = "malar-demo-1", pin: str = "2580", quiet: bool = False)
             for i, v in enumerate(queue[:here]):
                 if i in skip:
                     continue
-                clock.fixed = start - timedelta(minutes=12) + timedelta(minutes=2 * i)
+                clock.fixed = at(start - timedelta(minutes=12) + timedelta(minutes=2 * i))
                 service.arrive(s, clinic, v)
             t = start
             for _ in range(7 if d == kavitha.id else 5):
-                t += timedelta(minutes=rnd.randint(4, 7))
-                clock.fixed = t
+                t += min(timedelta(minutes=rnd.randint(4, 7)), (real - start) / 7)
+                clock.fixed = t = t.replace(microsecond=0)
                 todays = service.visits(s, doc, day, sid)
                 cur = service.inside(todays)
                 service.call_next(s, clinic, doc, cur.id if cur else None)
                 s.flush()
             for v in service.visits(s, doc, day, sid):
                 if v.state == "counter" and not (d == kavitha.id and v.number == max(x.number for x in service.visits(s, doc, day, sid) if x.state == "counter")):
-                    clock.fixed = v.out_at + timedelta(minutes=3)
+                    clock.fixed = at(v.out_at + timedelta(minutes=3))
                     fee = service.fee_for(s, v)
                     service.finish(s, clinic, v, fee, rnd.choice(["cash", "upi", "upi"]), day + timedelta(days=14) if v.id % 2 else None, "given")
-        clock.fixed = max(t, real)
+        clock.fixed = real
+        seen = [v for d, doc in ((kavitha.id, kavitha), (senthil.id, senthil)) for v in service.visits(s, doc, day, sid) if v.state == "done"]
+        for n, v in enumerate(seen):                        # all photographed except two, to show the reminder
+            v.patient.consent, v.patient.consent_at = "yes", real
+            if n % 5:
+                doc = kavitha if v.doctor_id == kavitha.id else senthil
+                name, _ = photos.save(paper(clinic.name, doc.name, v.patient.name, f"{v.patient.age} / {v.patient.sex}", service.say_day(day), rnd), clinic.id)
+                s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=v.patient_id, visit_id=v.id, kind="slip", day=day, page=1, file=name, added=real))
         late = next(v for v in order[kavitha.id] if v.state == "booked")
         service.arrive(s, clinic, late)
         clock.fixed = None

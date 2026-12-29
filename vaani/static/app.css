@@ -77,6 +77,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2.5px solid var
 .fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px}
 .days{display:flex;gap:4px;flex-wrap:wrap}.days button{min-width:44px;min-height:44px;border:0;border-radius:10px;background:#fff;font-weight:600;color:var(--mut)}.days button[aria-pressed=true]{background:var(--g);color:#fff}
 .center{min-height:60vh;display:grid;place-items:center;text-align:center;color:var(--mut);padding:30px}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:12px}.notes:empty{display:none}.main>.stage{flex:1}
 /* sign in */
 .si{min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,1fr);background:#fff;color:var(--ink);font:500 16px/1.45 'Instrument Sans','Noto Sans Tamil','Noto Sans Telugu',system-ui,sans-serif}
 .si button,.si input{font:inherit;color:inherit}.si h1,.si h2,.si p{margin:0}.si h1{font-size:32px;line-height:1.15;font-weight:600;letter-spacing:-.02em}.si .in{min-height:56px;border-radius:13px;padding:0 16px}

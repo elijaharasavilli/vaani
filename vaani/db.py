@@ -6,7 +6,6 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import config
-from .models import Base
 
 engine = None
 Maker: sessionmaker[Session] | None = None
@@ -29,7 +28,9 @@ def setup(url: str | None = None) -> None:
         def on_begin(con):
             # Take the write lock first, so two bookings can never read the same last token.
             con.exec_driver_sql("BEGIN IMMEDIATE")
-    Base.metadata.create_all(engine)
+    from . import upgrade
+    upgrade.run(engine)
+    upgrade.check_key(engine)
     Maker = sessionmaker(engine, expire_on_commit=False)
 
 

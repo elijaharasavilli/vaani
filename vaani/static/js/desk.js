@@ -11,26 +11,52 @@ const TAG = { waiting: ['g', 'Here'], booked: ['', 'Booked'], counter: ['a', 'Co
 export const BY = { whatsapp: 'WhatsApp', call: 'Phone call', online: 'Online', walkin: 'Walk in' };
 const COLORS = { whatsapp: '#0F5A48', call: '#8DB4EE', online: '#7FC1A9', walkin: '#B4C0BB' };
 const sexWord = (v) => [v.age, v.sex && T({ M: 'male', F: 'female', O: 'other' }[v.sex])].filter((x) => x !== null && x !== undefined && x !== '').join(', ');
+const noPhoto = (v) => !v.slips?.length && v.consent !== 'no' && v.id > 0;
+/** One or more photos of today's slip. */
+async function sendPhotos(v, files) {
+  for (const f of files) {
+    const b = new FormData(); b.append('file', await smaller(f)); b.append('kind', 'slip');
+    const r = await api('POST', `/api/visit/${v.id}/photo`, b);
+    toast(r.blurred ? T('This photo looks blurred. Take one more.') : T('The photo is saved'), { bad: r.blurred });
+  }
+}
 const ini = (n) => n.split(/\s+/).map((x) => [...x][0]).slice(0, 2).join('').toUpperCase();
 
 export function Desk({ me, lock, reload }) {
   const [view, setView] = useState('today'), [modal, setModal] = useState(null), [prefs, setPrefs] = useState(me.prefs);
   const live = useLive('/api/desk', { onData: (d) => { keep.set('desk', d); keep.set('me', me); keep.set('ahead', new Date(d.now) - Date.now()); } });
   const offline = live.problem?.kind === 'offline';
-  const [waitingSync, setWaitingSync] = useState(() => keep.get('sync') || []);
+  const [waitingSync, setWaitingSync] = useState(() => keep.get('sync') || []), [walks, setWalks] = useState(() => keep.get('walks') || []), [cam, setCam] = useState(null);
+  useEffect(() => { get('/api/camera', { quiet: true }).then(setCam).catch(() => {}); }, [live.data]);
   if (!live.data && offline) setClock(Date.now() + (keep.get('ahead') || 0));
+  const paperOf = (w, p = keep.get('pack')) => { const s = p?.spare?.find((x) => x.doctor === w.doctor)?.slip; return s && { ...s, name: w.name, age: [w.age, w.sex].filter((x) => x !== null && x !== '').join(' / '), token: w.token, qr: w.qr }; };
   let data = live.data || (offline ? keep.get('desk') : null);
   if (data && waitingSync.length) data = { ...data, visits: data.visits.map((v) => (v.state === 'booked' && waitingSync.some((x) => x.id === v.id) ? { ...v, state: 'waiting', offline: true, place: 99, about: '' } : v)) };
 
+  if (data && walks.length) data = { ...data, visits: [...data.visits, ...walks.filter((x) => !data.visits.some((v) => v.code === x.code)).map((x) => ({ ...x, id: -x.number, token: x.token, state: 'waiting', offline: true, place: 99, about: '', source: 'walkin', lane: 'ontime', come: x.at, come_at: '', allergy: '', slips: [], consent: '', old_done: true, paper: paperOf(x) }))] };
+
   // keep today's slips ready, so printing goes on without internet
   const booked = data ? data.visits.filter((v) => v.state === 'booked').length : 0;
-  useEffect(() => { if (!live.data || offline) return; const t = setTimeout(() => get('/api/desk/pack', { quiet: true }).then((p) => keep.set('pack', p)).catch(() => {}), 1500); return () => clearTimeout(t); }, [booked, offline, !!live.data]);
+  useEffect(() => { if (!live.data || offline) return; const t = setTimeout(() => get('/api/desk/pack', { quiet: true }).then((p) => keep.set('pack', p)).catch(() => {}), 1500); return () => clearTimeout(t); }, [booked, offline, !!live.data, waitingSync.length, walks.length]);
   useEffect(() => { // the internet is back: tell the server who came meanwhile
-    if (offline || !live.data || !waitingSync.length) return;
-    post('/api/desk/sync', { arrived: waitingSync }).then((r) => { keep.set('sync', []); setWaitingSync([]); live.load(); toast(T('Internet is back. {n} arrivals are saved.', { n: r.done })); }).catch(() => {});
+    if (offline || !live.data || !(waitingSync.length || walks.length)) return;
+    const send = { arrived: waitingSync, walkins: walks.map(({ doctor, session, number, code, name, phone, age, sex, lang, at }) => ({ doctor, session, number, code, name, phone, age, sex, lang, at })) };
+    post('/api/desk/sync', send).then((r) => { keep.set('sync', []); setWaitingSync([]); keep.set('walks', []); setWalks([]); live.load(); r.changes.forEach((c) => sure(T('One token changed'), T('{n} has {a} on the paper. It is {b} now. Please write the new token on the slip.', { n: c.name, a: c.old, b: c.new }), T('I wrote it'))); toast(T('Internet is back. {n} arrivals are saved.', { n: r.done })); }).catch(() => {});
   }, [offline, live.data]);
 
+  /** A walk in while there is no internet: a spare token, printed at once. */
+  const walkOffline = async (f, doctor) => {
+    const p = keep.get('pack'), s = p?.day === localNow().slice(0, 10) && p.spare?.find((x) => x.doctor === doctor), t = s && s.tokens.find((x) => !walks.some((w) => w.doctor === doctor && w.number === x.number));
+    if (!t) { toast(T('No spare token is left on this device. Write a slip by hand for now.'), { bad: true }); return false; }
+    const next = [...walks, { ...f, age: f.age === '' ? null : +f.age, doctor, session: s.session, number: t.number, token: t.token, code: t.code, qr: t.qr, at: localNow() }];
+    keep.set('walks', next); setWalks(next); setModal(null);
+    toast(T('Token {t} for {n}', { t: t.token, n: f.name }));
+    await printSlips([paperOf(next.at(-1), p)]);
+    return true;
+  };
   const print = async (v, again) => {
+    const w = v.id < 0 && walks.find((x) => x.code === v.code);
+    if (w) return printSlips([paperOf(w)]);
     try {
       const d = await get(`/api/visit/${v.id}/print`);
       if (!again) await post(`/api/visit/${v.id}/arrive`);
@@ -51,20 +77,22 @@ export function Desk({ me, lock, reload }) {
   const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
   return html`<${Shell} nav=${nav} view=${view} go=${setView} lock=${lock} size=${prefs.text_size}>
     ${offline && html`<p class="off" role="status"><${Icon} n="wifi-off"/>${T('No internet. You can still print slips and take arrivals. Everything is saved when it comes back.')}</p>`}
-    ${view === 'today' && (data ? html`<${Today} ...${{ data, me, live, print, setModal, offline, found }}/>` : html`<${Loading} problem=${live.problem}/>`)}
+    ${view === 'today' && (data ? html`<${Today} ...${{ data, me, live, print, setModal, offline, found, cam }}/>` : html`<${Loading} problem=${live.problem}/>`)}
     ${view === 'pat' && html`<${Patients}/>`}
     ${view === 'rep' && html`<header class="top"><h1>${T('Report')}</h1></header><${Report} names/>`}
     ${view === 'set' && html`<header class="top"><h1>${T('Settings')}</h1></header><div class="set"><${LangAndSize} prefs=${prefs} save=${savePrefs}/><section class="card"><h2>${T('Printer')}</h2><p class="mut">${T('Print one test slip and look at it.')}</p><button type="button" class="btn w" onClick=${() => setModal(['check'])}><${Icon} n="printer"/>${T('Print a test slip')}</button><${ChangePin}/><p class="mut sm" style="margin-top:22px">${T('Timings, fees and the slip are changed by the clinic owner.')}</p></section></div>`}
-    ${modal?.[0] === 'walkin' && html`<${WalkIn} data=${data} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
+    ${modal?.[0] === 'walkin' && html`<${WalkIn} data=${data} offline=${offline} walkOffline=${walkOffline} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
     ${modal?.[0] === 'papers' && html`<${Papers} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'edit' && html`<${Edit} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'scan' && html`<${ScanBox} close=${() => setModal(null)} found=${(c) => { setModal(null); found.current?.(c); }}/>`}
     ${modal?.[0] === 'check' && html`<${PrintCheck} close=${() => { setModal(null); live.load(); }}/>`}
+    ${modal?.[0] === 'cam' && html`<${PhoneCamera} close=${() => { setModal(null); live.load(); }}/>`}
+    ${modal?.[0] === 'nophoto' && html`<${NoPhoto} data=${data} live=${live} phone=${() => setModal(['cam'])} close=${() => setModal(null)}/>`}
     ${modal?.[0] === 'photo' && html`<${Modal} title=${modal[1].token + ', ' + modal[1].name} close=${() => setModal(null)} wide><img src=${`/api/slip/${modal[1].slips.at(-1)}.jpg`} alt=${T('Today’s slip')} style="display:block;width:100%;border-radius:8px"/><//>`}
   <//>`;
 }
 
-function Today({ data, me, live, print: send, setModal, offline, found }) {
+function Today({ data, me, live, print: send, setModal, offline, found, cam }) {
   const [doc, setDoc] = useState(0), [tab, setTab] = useState('soon'), [q, setQ] = useState(''), [sel, setSel] = useState(null), [bar, setBar] = useState(null), [feed, setFeed] = useState(0);
   const all = data.visits.filter((v) => v.state !== 'cancelled'), V = all.filter((v) => !doc || v.doctor === doc), dmap = Object.fromEntries(data.doctors.map((d) => [d.id, d]));
   const by = (...s) => V.filter((v) => s.includes(v.state));
@@ -74,6 +102,7 @@ function Today({ data, me, live, print: send, setModal, offline, found }) {
   const cash = done.filter((v) => v.paid_by === 'cash').reduce((a, v) => a + v.fee, 0), upi = done.filter((v) => v.paid_by === 'upi').reduce((a, v) => a + v.fee, 0);
   const print = (v, again) => { setSel(v.id); return send(v, again); };       // stay on this patient after printing
   const pick = (id) => { setSel(id); if (innerWidth < 981) setTimeout(() => document.querySelector('.det')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
+  const holes = V.filter((v) => v.state === 'done' && noPhoto(v)).length;
   const cur = all.find((v) => v.id === sel) || soon[0] || now[0] || wait[0] || done[0] || null;
 
   const act = async (f, text, undo) => { try { await f(); live.load(); if (text) toast(text, { undo }); } catch (e) { oops(e); } };
@@ -100,14 +129,15 @@ function Today({ data, me, live, print: send, setModal, offline, found }) {
   const rooms = D.slice(0, 2), counter = by('counter');
   const start = D.find((d) => d.session)?.session;
 
-  return html`
+  return html`<div class="notes">
     ${data.check.due && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="printer"/><span><b style="font-weight:600">${T('Print one test slip before patients come')}</b><span class="mut sm" style="display:block">${T('So nobody waits because of paper or a loose cable.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Print a test slip')}</button></div>`}
     ${data.check.ok === false && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px;background:var(--rdl)"><span class="row" style="color:var(--rd)"><${Icon} n="triangle-alert"/><b style="font-weight:600">${T('The test slip did not print right')}</b></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Try again')}</button></div>`}
+    ${holes > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="camera"/><span><b style="font-weight:600">${holes === 1 ? T('1 slip has no photo') : T('{n} slips have no photo', { n: holes })}</b><span class="mut sm" style="display:block">${T('Take it today. Then the doctor sees it next time.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['nophoto'])}>${T('Show them')}</button></div>`}</div>
     <header class="top"><h1>${T('Front desk')}</h1>
       ${data.doctors.length > 1 && html`<div class="seg dseg" role="group" aria-label=${T('Doctors')} style="background:#fff;border-radius:14px;padding:4px"><button type="button" style="min-height:44px" aria-pressed=${String(!doc)} onClick=${() => setDoc(0)}>${T('All doctors')}</button>${data.doctors.map((d) => html`<button type="button" key=${d.id} style="min-height:44px" aria-pressed=${String(doc === d.id)} onClick=${() => setDoc(d.id)}>${nameOf(d).replace(/^(Dr\.|டாக்டர்|డాక్టర్) (\S\.\s)?/, '$1 ')}</button>`)}</div>`}
       <span class="sp hidem"></span>
       <label class="srch"><${Icon} n="search"/><input id="find" type="search" aria-label=${T('Name, phone or token')} placeholder=${T('Name, phone or token')} value=${q} onInput=${(e) => setQ(e.target.value)} autocomplete="off"/></label>
-      <button type="button" class="btn w" onClick=${() => setModal(['walkin'])} disabled=${offline}><${Icon} n="user-plus"/>${T('Walk in')}</button>
+      <button type="button" class="btn w" onClick=${() => setModal(['walkin'])}><${Icon} n="user-plus"/>${T('Walk in')}</button>
       <button type="button" class="btn" onClick=${() => setModal(['scan'])}><${Icon} n="scan-qr-code"/>${T('Scan QR')}</button></header>
 
     <div class="kp">
@@ -137,19 +167,20 @@ function Today({ data, me, live, print: send, setModal, offline, found }) {
           ${!list.length && html`<p class="mut" style="padding:18px 9px">${s ? T('Nobody by that name today. Try the phone number.') : tab === 'soon' ? T('Everybody who booked is here.') : T('Nobody here now.')}</p>`}</div>
         ${data.wait_list.length > 0 && html`<p class="box sm" style="margin-top:8px">${T('{n} people are on the waiting list. They get a token by themselves when somebody cancels.', { n: data.wait_list.length })}</p>`}</section>
 
-      ${cur ? html`<${Detail} v=${cur} doc=${dmap[cur.doctor]} data=${data} act=${act} print=${print} setModal=${setModal} offline=${offline} feed=${feed} clinic=${me.clinic} key=${cur.id}/>` : html`<section class="card det center">${T('Nobody has booked yet. A walk in or a booking will show here.')}</section>`}
+      ${cur ? html`<${Detail} v=${cur} doc=${dmap[cur.doctor]} data=${data} act=${act} print=${print} setModal=${setModal} offline=${offline} feed=${feed} cam=${cam} key=${cur.id}/>` : html`<section class="card det center">${T('Nobody has booked yet. A walk in or a booking will show here.')}</section>`}
     </div>`;
 }
 const day = (iso) => { const d = new Date(iso + 'T00:00'); return `${d.getDate()} ${d.toLocaleString('en-IN', { month: 'short' })}`; };
 
-function Detail({ v, doc, data, act, print, setModal, offline, feed, clinic }) {
+function Detail({ v, doc, data, act, print, setModal, offline, feed, cam }) {
   const [slip, setSlip] = useState(null);
-  useEffect(() => { let on = true; const p = keep.get('pack')?.slips?.[v.id]; if (p) setSlip(p); if (!offline) get(`/api/visit/${v.id}/print`, { quiet: true }).then((d) => on && setSlip(d)).catch(() => {}); return () => { on = false; }; }, [v.id, v.name, v.age, v.sex]);
+  useEffect(() => { let on = true; const p = v.paper || keep.get('pack')?.slips?.[v.id]; if (p) setSlip(p); if (!offline && v.id > 0) get(`/api/visit/${v.id}/print`, { quiet: true }).then((d) => on && setSlip(d)).catch(() => {}); return () => { on = false; }; }, [v.id, v.name, v.age, v.sex]);
   const p = `/api/visit/${v.id}`, w = slip ? slip.mm[0] : 148;
   return html`<section class="card det" style="display:flex;flex-direction:column;gap:14px" aria-label=${v.name}>
     <div class="row"><span class="av" style="width:46px;height:46px;font-size:16px">${ini(v.name)}</span><div style="flex:1;min-width:0"><h2 style="font-size:17px;overflow-wrap:anywhere">${v.name}</h2><p class="mut sm">${[sexWord(v), phoneShort(v.phone)].filter(Boolean).join(' · ')}</p></div><span class="tk" style=${`height:46px;min-width:46px;padding:0 8px;font-size:20px;${v.state === 'inside' ? 'background:#FFC61A' : ''}`}>${v.token}</span></div>
     ${v.allergy && html`<p class="chip r" style="font-size:14px;padding:8px 12px;white-space:normal"><${Icon} n="triangle-alert" s="17"/>${T('Allergy: {a}', { a: v.allergy })}</p>`}
     ${v.state !== 'counter' && v.state !== 'done' && html`<div class="slipbox" aria-hidden="true">${slip && html`<div class=${feed ? 'feed' : ''} key=${feed}><${Paper} d=${slip} mm=${`${(w > 180 ? 250 : 236) / w}px`} ghost/></div>`}</div>`}
+    ${data.features.ask_consent && !offline && ['booked', 'waiting', 'counter'].includes(v.state) && html`<${Permission} v=${v} act=${act}/>`}
     ${v.state === 'booked' && html`<div class="stack"><div class="sm between"><span class="mut">${T('Come at')}</span><b style="font-weight:600">${v.come_at}</b></div><div class="sm between"><span class="mut">${T('Booked by')}</span><span>${T(BY[v.source])}</span></div><div class="sm between"><span class="mut">${T('Doctor')}</span><span>${nameOf(doc)}</span></div>
       <button type="button" class="btn" onClick=${() => print(v)}><${Icon} n="printer"/>${T('Print slip')}</button>
       ${!v.old_done && html`<button type="button" class="btn w" onClick=${() => setModal(['papers', v])} disabled=${offline}><${Icon} n="files"/>${T('Add old papers')}</button>`}</div>`}
@@ -159,38 +190,61 @@ function Detail({ v, doc, data, act, print, setModal, offline, feed, clinic }) {
       ${!v.offline && html`<div class="row"><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/urgent', { on: !v.urgent }), v.urgent ? T('{t} is back in the normal queue', { t: v.token }) : T('{t} goes in first', { t: v.token }))}>${v.urgent ? T('Not urgent') : T('Urgent, first')}</button><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/arrive/undo'), T('{t} is marked as not here', { t: v.token }))}>${T('Not here')}</button></div>`}</div>`}
     ${v.state === 'inside' && html`<div class="box"><b>${T('With the doctor')}</b><p class="mut sm">${T('{n} min inside. The slip comes to you next.', { n: v.inside_minutes })}</p></div>`}
     ${v.state === 'test' && html`<div class="stack"><div class="box"><b>${T('Sent for a test')}</b><p class="mut sm">${T('After the test the patient joins the queue again. No new token is needed.')}</p></div><button type="button" class="btn" onClick=${() => act(() => post(p + '/back'), T('{t} is back in the queue', { t: v.token }))}><${Icon} n="undo-2"/>${T('Back from the test')}</button></div>`}
-    ${v.state === 'counter' && html`<${Collect} v=${v} data=${data} act=${act} setModal=${setModal}/>`}
-    ${v.state === 'done' && html`<div class="stack"><div style="background:var(--mint);border-radius:12px;padding:12px 14px"><b style="font-weight:600">${T('Finished')}</b><p class="sm">${v.next_visit ? T('Next visit {d}. WhatsApp reminds {n} days before.', { d: day(v.next_visit), n: data.visit.reminder_days }) : T('No next visit')}</p><p class="sm">${v.fee ? `${rupees(v.fee)}, ${v.paid_by === 'upi' ? 'UPI' : T('Cash')}` : T('Free')}</p>${v.tablets === 'left' && html`<p class="sm" style="color:var(--rd);font-weight:600">${T('Left without tablets')}</p>`}</div><button type="button" class="btn s" onClick=${() => act(() => post(p + '/finish/undo'))}><${Icon} n="undo-2"/>${T('Open again')}</button></div>`}
+    ${v.state === 'counter' && html`<${Collect} v=${v} data=${data} act=${act} setModal=${setModal} cam=${cam}/>`}
+    ${v.state === 'done' && html`<div class="stack"><div style="background:var(--mint);border-radius:12px;padding:12px 14px"><b style="font-weight:600">${T('Finished')}</b><p class="sm">${v.next_visit ? T('Next visit {d}. WhatsApp reminds {n} days before.', { d: day(v.next_visit), n: data.visit.reminder_days }) : T('No next visit')}</p><p class="sm">${v.fee ? `${rupees(v.fee)}, ${v.paid_by === 'upi' ? 'UPI' : T('Cash')}` : T('Free')}</p>${v.tablets === 'left' && html`<p class="sm" style="color:var(--rd);font-weight:600">${T('Left without tablets')}</p>`}</div>${noPhoto(v) && html`<${PhotoButton} v=${v} act=${act} word=${T('Photo of the slip')}/>`}<button type="button" class="btn s" onClick=${() => act(() => post(p + '/finish/undo'))}><${Icon} n="undo-2"/>${T('Open again')}</button></div>`}
     ${v.state === 'missed' && html`<div class="stack"><div class="box"><b>${T('Did not come')}</b></div><button type="button" class="btn" onClick=${() => print(v)}><${Icon} n="printer"/>${T('Here now, print slip')}</button></div>`}
     ${['booked', 'waiting', 'counter'].includes(v.state) && !offline && html`<div class="between" style="margin-top:auto"><button type="button" class="lk" onClick=${() => setModal(['edit', v])}>${T('Change details')}</button>${v.state !== 'counter' && html`<button type="button" class="lk" style="color:var(--rd)!important" onClick=${async () => { if (await sure(T('Cancel token {t}?', { t: v.token }), T('{n} gets a message that the token is cancelled.', { n: v.name }), T('Cancel the token'), true)) act(() => post(p + '/cancel'), T('{t} is cancelled', { t: v.token })); }}>${T('Cancel token')}</button>`}</div>`}
   </section>`;
 }
 
 /** After the doctor: photo of the slip, next visit, fee, tablets. */
-function Collect({ v, data, act, setModal }) {
-  const days = data.visit.next_visit_days, [next, setNext] = useState(0), [date, setDate] = useState(''), [pay, setPay] = useState(v.fee_ask ? null : 'free'), [fee, setFee] = useState(String(v.fee_ask)), [busy, setBusy] = useState(0);
+function Permission({ v, act }) {
+  const say = (yes) => act(() => post(`/api/visit/${v.id}/consent`, { yes }), yes ? T('Saved: photos are allowed') : T('Saved: no photos for this patient'));
+  if (v.consent === 'yes') return null;
+  if (v.consent === 'no') return html`<div class="box between"><span>${T('This patient does not want photos')}</span><button type="button" class="lk" onClick=${() => say(true)}>${T('Change')}</button></div>`;
+  return html`<div class="box"><b>${T('Ask: may we keep a photo of your slips for the doctor?')}</b><div class="row" style="margin-top:8px"><button type="button" class="btn w" style="flex:1" onClick=${() => say(true)}>${T('Yes')}</button><button type="button" class="btn w" style="flex:1" onClick=${() => say(false)}>${T('No')}</button></div></div>`;
+}
+
+function PhotoButton({ v, act, word, quiet }) {
+  const [busy, setBusy] = useState(false);
+  const go = async (e) => { const files = [...e.target.files]; e.target.value = ''; if (!files.length) return; setBusy(true); try { await sendPhotos(v, files); } catch (x) { oops(x); } await act(async () => {}); setBusy(false); };
+  return html`<label class=${'btn' + (quiet ? ' w' : '')} style="width:100%;cursor:pointer"><${Icon} n="camera"/><span>${busy ? T('Saving') : word}</span><input type="file" accept="image/*" capture="environment" onChange=${go} style="position:absolute;opacity:0;width:1px;height:1px"/></label>`;
+}
+
+/** The staff phone becomes the camera of this laptop. */
+function PhoneCamera({ close }) {
+  const [x, setX] = useState(null), [on, setOn] = useState(false);
+  useEffect(() => { post('/api/camera').then(setX).catch((e) => { oops(e); close(); }); }, []);
+  useEffect(() => { if (!x) return; const t = setInterval(() => get('/api/camera', { quiet: true }).then((r) => setOn(r.used)).catch(() => {}), 1500); return () => clearInterval(t); }, [x]);
+  const off = async () => { try { await post('/api/camera/off'); } catch (e) { oops(e); } close(); };
+  return html`<${Modal} title=${T('Phone as camera')} close=${close}>${on ? html`<div style="text-align:center;padding:14px 0"><span class="av" style="width:74px;height:74px;margin:0 auto 14px;background:#0F5A48;color:#fff"><${Icon} n="check" s="34"/></span><p style="font-size:19px;font-weight:600">${T('The phone is connected')}</p><p class="mut" style="margin-top:6px;font-size:16px">${T('The patient you open here is first on the phone. It works until tonight.')}</p></div><div class="row"><button type="button" class="btn" style="flex:1" onClick=${close}>${T('Done')}</button><button type="button" class="btn w" style="flex:1" onClick=${off}>${T('Stop the phone')}</button></div>`
+    : html`<p class="mut" style="font-size:16px">${T('Open the camera of the staff phone and point it here. Nothing to install.')}</p>${x && html`<div style="width:240px;margin:18px auto" role="img" aria-label="QR" dangerouslySetInnerHTML=${{ __html: x.qr }}></div>${/localhost|127\.0\.0/.test(x.url) && html`<p class="off sm">${T('This address works only on this computer. A phone needs the real web address.')}</p>`}`}<p class="mut sm" style="text-align:center">${T('The phone can only add photos of today. It cannot open old slips.')}</p>`}<//>`;
+}
+
+function NoPhoto({ data, live, phone, close }) {
+  const list = data.visits.filter((v) => v.state === 'done' && noPhoto(v));
+  return html`<${Modal} title=${T('Slips without a photo')} close=${close}>${list.map((v) => html`<div class="line" key=${v.id}><b style="font-weight:700;width:44px">${v.token}</b><span style="flex:1;min-width:0">${v.name}</span><span style="width:150px"><${PhotoButton} quiet v=${v} act=${async () => live.load()} word=${T('Photo')}/></span></div>`)}${!list.length && html`<p style="font-size:17px;padding:10px 0">${T('Every slip of today has a photo.')}</p>`}<button type="button" class="btn w" style="width:100%;margin-top:14px" onClick=${phone}><${Icon} n="smartphone"/>${T('Use my phone as the camera')}</button><//>`;
+}
+
+/** After the doctor: photo of the slip, next visit, fee, tablets. */
+function Collect({ v, data, act, setModal, cam }) {
+  const days = data.visit.next_visit_days, [next, setNext] = useState(0), [date, setDate] = useState(''), [pay, setPay] = useState(v.fee_ask ? null : 'free'), [fee, setFee] = useState(String(v.fee_ask)), no = v.consent === 'no';
   const word = (n) => (n % 7 === 0 && n < 28 ? T(n === 7 ? '1 week' : '{n} weeks', { n: n / 7 }) : T('{n} days', { n }));
-  const upload = async (e) => {
-    const files = [...e.target.files]; e.target.value = '';
-    for (const f of files) {
-      setBusy((n) => n + 1);
-      try { const b = new FormData(); b.append('file', await smaller(f)); b.append('kind', 'slip'); const r = await api('POST', `/api/visit/${v.id}/photo`, b); await act(async () => {}, r.blurred ? null : T('The photo is saved')); if (r.blurred) toast(T('This photo looks blurred. Take one more.'), { bad: true }); } catch (x) { oops(x); }
-      setBusy((n) => n - 1);
-    }
-  };
+  useEffect(() => { if (cam?.on) post('/api/camera/target', { visit: v.id }).catch(() => {}); }, [cam?.on]);
   const finish = async (tablets) => {
-    if (!v.slips.length && !(await sure(T('No photo of the slip yet'), T('Without a photo the doctor cannot see this slip next time.'), T('Finish without a photo')))) return;
+    if (!no && !v.slips.length && !(await sure(T('No photo of the slip yet'), T('Without a photo the doctor cannot see this slip next time.'), T('Finish without a photo')))) return;
     const n = Number(fee) || 0;
     if (n && !pay) return toast(T('Choose cash or UPI'), { bad: true });
     act(() => post(`/api/visit/${v.id}/finish`, { fee: n, paid_by: n ? pay : 'free', tablets, ...(date ? { next_visit: date } : next ? { next_days: next } : {}) }), T('{t} is finished', { t: v.token }), () => post(`/api/visit/${v.id}/finish/undo`).then(() => act(async () => {}), oops));
   };
   const steps = v.slips.length > 0;
   return html`<div class="stack" style="gap:14px">
-    <div>${steps ? html`<button type="button" onClick=${() => setModal(['photo', v])} style="border:0;padding:0;background:#E9EFEC;border-radius:12px;display:block;width:100%;height:210px;overflow:hidden" aria-label=${T('Open today’s slip')}><img src=${`/api/slip/${v.slips.at(-1)}.jpg`} alt="" style="display:block;width:78%;margin:12px auto 0;box-shadow:0 10px 22px -10px rgba(19,50,40,.5)"/></button>` : html`<div class="box"><b>${T('Take a photo of the slip')}</b><p class="mut sm">${T('Then the doctor can see it next time, even if the paper is lost.')}</p></div>`}
-      <label class=${'btn' + (steps ? ' w' : '')} style="width:100%;margin-top:10px;cursor:pointer"><${Icon} n="camera"/><span>${busy ? T('Saving') : steps ? T('One more photo') : T('Photo of the slip')}</span><input type="file" accept="image/*" capture="environment" onChange=${upload} style="position:absolute;opacity:0;width:1px;height:1px"/></label></div>
+    ${!no && html`<div>${steps ? html`<button type="button" onClick=${() => setModal(['photo', v])} style="border:0;padding:0;background:#E9EFEC;border-radius:12px;display:block;width:100%;height:210px;overflow:hidden" aria-label=${T('Open today’s slip')}><img src=${`/api/slip/${v.slips.at(-1)}.jpg`} alt="" style="display:block;width:78%;margin:12px auto 0;box-shadow:0 10px 22px -10px rgba(19,50,40,.5)"/></button>` : html`<div class="box"><b>${T('Take a photo of the slip')}</b><p class="mut sm">${T('Then the doctor can see it next time, even if the paper is lost.')}</p></div>`}
+      <div style="margin-top:10px"><${PhotoButton} quiet=${steps} v=${v} act=${act} word=${steps ? T('One more photo') : T('Photo of the slip')}/></div>
+      <button type="button" class="lk" style="width:100%" onClick=${() => setModal(['cam'])}>${cam?.used ? T('The phone is connected') : T('Use my phone as the camera')}</button></div>`}
     <div><p class="mut sm" style="margin-bottom:6px">${T('Next visit')}</p><${Seg} small value=${date ? null : next} pick=${(n) => { setNext(n); setDate(''); }} rows=${[...days.map((n) => [n, word(n)]), [0, T('No need')]]}/><label class="row sm" style="margin-top:8px"><span class="mut">${T('or a date')}</span><input class="in" type="date" min=${localNow().slice(0, 10)} style="flex:1;min-height:44px" value=${date} onInput=${(e) => setDate(e.target.value)}/></label></div>
     <div class="between"><label class="row"><span class="sr mut sm">${T('Fee')} ₹</span><input class="in" inputmode="numeric" style="width:92px;font-size:20px;font-weight:600" value=${fee} onInput=${(e) => { setFee(e.target.value.replace(/\D/g, '').slice(0, 6)); }}/></label>${Number(fee) > 0 ? html`<${Seg} value=${pay} pick=${setPay} rows=${[['upi', 'UPI'], ['cash', T('Cash')]]}/>` : html`<span class="chip g">${T('Free')}</span>`}</div>
-    <button type="button" class="btn" onClick=${() => finish('given')} disabled=${busy > 0}><${Icon} n="check"/>${T('Tablets given, finish')}</button>
+    <button type="button" class="btn" onClick=${() => finish('given')}><${Icon} n="check"/>${T('Tablets given, finish')}</button>
     <div class="row"><button type="button" class="btn s sm" style="flex:1" onClick=${() => finish('none')}>${T('No tablets needed')}</button><button type="button" class="btn s sm" style="flex:1" onClick=${() => finish('left')}>${T('Left without tablets')}</button></div></div>`;
 }
 
@@ -200,14 +254,15 @@ function PatientFields({ f, set }) {
     <div class="fgrid"><div><p class="mut sm" style="margin-bottom:5px">${T('Sex')}</p><${Seg} small value=${f.sex} pick=${(v) => set({ ...f, sex: v })} rows=${[['M', T('Male')], ['F', T('Female')], ['O', T('Other')]]}/></div><div><p class="mut sm" style="margin-bottom:5px">${T('Patient’s language')}</p><${Seg} small value=${f.lang} pick=${(v) => set({ ...f, lang: v })} rows=${[['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['en', 'English']]}/></div></div>`;
 }
 
-function WalkIn({ data, close, done }) {
+function WalkIn({ data, close, done, offline, walkOffline }) {
   const open = data.doctors.filter((d) => d.session && !d.leave);
   const [f, set] = useState({ name: '', phone: '', age: '', sex: '', lang: 'ta' }), [doc, setDoc] = useState(open.length === 1 ? open[0].id : 0), [hits, setHits] = useState([]), [here, setHere] = useState(true), [busy, setBusy] = useState(false);
   const d = open.find((x) => x.id === doc), [ses, setSes] = useState(null), sid = ses && d?.sessions.some((x) => x.id === ses) ? ses : d?.session?.id;
   const q = f.phone.replace(/\D/g, '').length >= 5 ? f.phone : f.name.length >= 3 ? f.name : '';
-  useEffect(() => { if (!q) return setHits([]); const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then((r) => setHits(r.rows.slice(0, 4))).catch(() => {}), 250); return () => clearTimeout(t); }, [q]);
+  useEffect(() => { if (!q || offline) return setHits([]); const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then((r) => setHits(r.rows.slice(0, 4))).catch(() => {}), 250); return () => clearTimeout(t); }, [q]);
   const save = async (e) => {
     e.preventDefault(); if (!doc) return toast(T('Choose the doctor'), { bad: true }); setBusy(true);
+    if (offline) { if (!(await walkOffline(f, doc))) setBusy(false); return; }
     try { const r = await post('/api/walkin', { ...f, age: f.age === '' ? null : +f.age, doctor: doc, session: sid, here }); const row = await get('/api/desk'); const v = row.visits.find((x) => x.id === r.id); toast(r.new ? T('Token {t} for {n}', { t: v.token, n: v.name }) : T('{n} already has token {t}', { t: v.token, n: v.name })); done(here ? v : null); } catch (x) { oops(x); setBusy(false); }
   };
   return html`<${Modal} title=${T('Walk in')} close=${close} wide><form class="stack" style="gap:16px" onSubmit=${save}>
@@ -216,7 +271,8 @@ function WalkIn({ data, close, done }) {
     ${hits.length > 0 && html`<div><p class="mut sm" style="margin-bottom:6px">${T('Came before?')}</p><div style="display:flex;flex-wrap:wrap;gap:8px">${hits.map((h) => html`<button type="button" class="btn s" key=${h.id} style="font-weight:500!important" onClick=${() => { set({ ...f, name: h.name, phone: h.phone, age: h.age ?? '', sex: h.sex }); setHits([]); }}>${h.name}, ${h.age ?? '–'}<span class="mut">${phoneShort(h.phone)}</span></button>`)}</div></div>`}
     ${open.length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Doctor')}</p><${Seg} value=${doc} pick=${setDoc} rows=${open.map((x) => [x.id, nameOf(x)])}/></div>`}
     ${d && d.sessions.length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Session')}</p><${Seg} value=${sid} pick=${setSes} rows=${d.sessions.map((x) => [x.id, x.name])}/></div>`}
-    <label style="display:flex;align-items:center;gap:11px;min-height:44px"><input type="checkbox" checked=${here} onChange=${(e) => setHere(e.target.checked)} style="width:21px;height:21px;accent-color:#0F5A48"/><span>${T('The patient is here now, print the slip')}</span></label>
+    ${offline && html`<p class="off sm" style="font-weight:500">${T('No internet: this patient gets a spare token with a high number. It joins the queue by itself later.')}</p>`}
+    <label style="display:flex;align-items:center;gap:11px;min-height:44px"><input type="checkbox" disabled=${offline} checked=${here} onChange=${(e) => setHere(e.target.checked)} style="width:21px;height:21px;accent-color:#0F5A48"/><span>${T('The patient is here now, print the slip')}</span></label>
     <button class="btn" disabled=${busy || !open.length}>${here ? T('Give token and print') : T('Give token')}</button></form><//>`;
 }
 

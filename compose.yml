@@ -9,7 +9,8 @@ services:
       VAANI_WA_TOKEN: ${VAANI_WA_TOKEN:-}
       VAANI_WA_SECRET: ${VAANI_WA_SECRET:-}
       VAANI_WA_VERIFY: ${VAANI_WA_VERIFY:-}
-    volumes: ["data:/data"]
+      VAANI_BACKUP_DIR: /backup
+    volumes: ["data:/data", "${VAANI_BACKUP_PLACE:?write a folder on another disk in .env}:/backup"]
     expose: ["8000"]
   web:
     image: caddy:2

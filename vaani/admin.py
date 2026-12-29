@@ -9,7 +9,7 @@ from fastapi import APIRouter, Cookie, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from . import clock, config, db, security, service
+from . import backup, clock, config, db, security, service
 from .api import same_site
 from .models import Admin, Clinic, Device, Log, Message, Person, Visit
 from .service import Problem
@@ -108,7 +108,7 @@ def clinics(s: Boss):
                     "created": service.say_day(c.created.date()), "plan": Plan.model_validate(c.plan or {}).model_dump(mode="json"), "health": health(s, c),
                     "week": [s.scalar(select(func.count()).where(Visit.clinic_id == c.id, Visit.day == service.now_at(c).date() - timedelta(days=n), Visit.arrived_at.is_not(None)))
                              for n in range(13, -1, -1)]})
-    return {"clinics": out, "testing": service.testing(), "url": config.PUBLIC_URL}
+    return {"clinics": out, "testing": service.testing(), "backup": backup.state(s), "url": config.PUBLIC_URL}
 
 
 class NewClinic(BaseModel):

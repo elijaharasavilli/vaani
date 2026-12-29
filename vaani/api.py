@@ -17,7 +17,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as Db
@@ -260,7 +260,7 @@ def visit_row(w: Who, v: Visit, doctor: Person) -> dict:
             "urgent": v.urgent, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "lang": p.lang, "allergy": p.allergy,
             "source": v.source, "come_at": service.say_time(v.come_at), "come": v.come_at.isoformat(), "fee": v.fee, "paid_by": v.paid_by,
             "next_visit": v.next_visit.isoformat() if v.next_visit else None, "tablets": v.tablets, "code": v.code,
-            "arrived": service.say_time(v.arrived_at) if v.arrived_at else None, "old_done": p.old_done}
+            "arrived": service.say_time(v.arrived_at) if v.arrived_at else None, "old_done": p.old_done, "consent": p.consent}
 
 
 @api.get("/desk")
@@ -270,6 +270,9 @@ def desk(w: Me):
     out = {"now": w.now.isoformat(), "day": service.say_day(day), "features": c.features.model_dump(),
            "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "doctors": [], "visits": [],
            "check": print_check(w, c), "wait_list": waiting_rows(w, day), "paused": c.booking.paused}
+    pictures: dict[int, list[int]] = {}
+    for vid, sid in w.s.execute(select(Slip.visit_id, Slip.id).where(Slip.clinic_id == w.clinic.id, Slip.day == day, Slip.kind == "slip").order_by(Slip.id)):
+        pictures.setdefault(vid, []).append(sid)
     for d in service.doctors_of(w.s, w.clinic):
         x, running = service.session_now(w.clinic, d, w.now)
         away = service.on_leave(w.s, d, day)
@@ -282,13 +285,12 @@ def desk(w: Me):
             cur = service.inside(todays)
             left = max(0.0, per - (w.now - cur.called_at).total_seconds() / 60) if cur else 0.0
             for v in todays:
-                row = visit_row(w, v, d)
+                row = visit_row(w, v, d) | {"slips": pictures.get(v.id, [])}
                 if v.id in ids:
                     row["place"] = ids[v.id]
                     row["about"] = service.say_time(w.now + timedelta(minutes=left + ids[v.id] * per))
                 if v.state == "counter":
                     row["fee_ask"] = service.fee_for(w.s, v)
-                    row["slips"] = list(w.s.scalars(select(Slip.id).where(Slip.visit_id == v.id, Slip.kind == "slip").order_by(Slip.id)))
                     row["out"] = service.say_time(v.out_at)
                 if v.state == "inside":
                     row["inside_minutes"] = int((w.now - v.called_at).total_seconds() // 60)
@@ -480,7 +482,7 @@ def patients(w: Me, q: str = ""):
     """Search by name or phone. Counts only: the desk never gets old slips."""
     w.need("desk")
     q = q.strip()
-    sel = select(Patient).where(Patient.clinic_id == w.clinic.id)
+    sel = select(Patient).where(Patient.clinic_id == w.clinic.id, Patient.consent != "del")
     if q:
         digits = service.clean_phone(q)
         like = Patient.name.icontains(q, autoescape=True)
@@ -491,7 +493,7 @@ def patients(w: Me, q: str = ""):
                                                                               Visit.state == "done")).one()
         rows.append({"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "visits": n,
                      "last": service.say_day(last) if last else None, "old_done": p.old_done})
-    total = w.s.scalar(select(func.count()).where(Patient.clinic_id == w.clinic.id))
+    total = w.s.scalar(select(func.count()).where(Patient.clinic_id == w.clinic.id, Patient.consent != "del"))
     return {"rows": rows, "total": total}
 
 
@@ -501,20 +503,44 @@ def photo(vid: int, w: Me, file: Annotated[UploadFile, File()], kind: Annotated[
     """Today's written slip, or one page of the old papers."""
     w.need("desk")
     v = service.visit_of(w.s, w.clinic, vid)
-    if kind == "slip" and v.state not in ("counter", "inside", "test"):
+    out = add_photo(w.s, w.clinic, v, file.file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1), kind, day, w.now)
+    changed(w)
+    return out
+
+
+def add_photo(s: Db, clinic: Clinic, v: Visit, raw: bytes, kind: str, day: date | None, now: datetime) -> dict:
+    """One photo into the patient's file. A forgotten slip can still be added later the same day."""
+    if kind == "slip" and not (v.state in ("counter", "inside", "test") or (v.state == "done" and v.day == now.date())):
         raise Problem("The doctor has not finished with this patient", 409)
+    if v.patient.consent == "no":
+        raise Problem("This patient did not allow photos", 409, "consent")
     try:
-        name, blurred = photos.save(file.file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1), w.clinic.id)
+        name, blurred = photos.save(raw, clinic.id)
     except ValueError as e:
         raise Problem(str(e)) from e
-    when = v.day if kind == "slip" else min(day or v.day, v.day)
-    page = 1 + (w.s.scalar(select(func.count()).where(Slip.visit_id == v.id, Slip.kind == kind)) or 0)
-    x = Slip(clinic_id=w.clinic.id, doctor_id=v.doctor_id, patient_id=v.patient_id, visit_id=v.id, kind=kind, day=when,
-             page=page, file=name, added=w.now, from_patient=False, star=False)
-    w.s.add(x)
-    w.s.flush()
-    changed(w)
+    page = 1 + (s.scalar(select(func.count()).where(Slip.visit_id == v.id, Slip.kind == kind)) or 0)
+    x = Slip(clinic_id=clinic.id, doctor_id=v.doctor_id, patient_id=v.patient_id, visit_id=v.id, kind=kind,
+             day=v.day if kind == "slip" else min(day or v.day, v.day), page=page, file=name, added=now, from_patient=False, star=False)
+    s.add(x)
+    s.flush()
+    if kind == "slip" and page == 1 and v.state == "done" and service.conf(clinic).visit.patient_gets_slip:
+        service.tell(s, clinic, v, "slip", now, media=name)
     return {"id": x.id, "page": page, "blurred": blurred}
+
+
+class Consent(BaseModel):
+    yes: bool
+
+
+@api.post("/visit/{vid}/consent")
+def consent(vid: int, body: Consent, w: Me):
+    """The patient says if the clinic may keep photos of the slips. Asked once, can be changed."""
+    w.need("desk")
+    p = service.visit_of(w.s, w.clinic, vid).patient
+    p.consent, p.consent_at = "yes" if body.yes else "no", w.now
+    w.log("consent_yes" if body.yes else "consent_no", note=f"patient {p.id}")
+    changed(w)
+    return {"ok": True}
 
 
 @api.get("/slip/{sid}.jpg")
@@ -530,10 +556,10 @@ def slip_file(sid: int, w: Me):
         v = w.s.get(Visit, x.visit_id) if x.visit_id else None
         if x.kind != "slip" or v is None or v.state != "counter" or v.day != w.now.date():
             raise Problem("Only the doctor can open old slips", 403)
-    path = (config.FILES / x.file).resolve()
-    if not path.is_relative_to(config.FILES.resolve()) or not path.exists():
+    raw = photos.read(x.file)
+    if raw is None:
         raise Problem("Not found", 404)
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+    return Response(raw, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 def qr_svg(code: str) -> str:
@@ -576,7 +602,26 @@ def desk_pack(w: Me):
     """Everything the counter needs to print today's slips when the internet stops."""
     w.need("desk")
     rows = w.s.scalars(select(Visit).where(Visit.clinic_id == w.clinic.id, Visit.day == w.now.date(), Visit.state.in_(("booked", "waiting"))))
-    return {"day": w.now.date().isoformat(), "slips": {v.id: slip_data(w, v) for v in rows}}
+    return {"day": w.now.date().isoformat(), "slips": {v.id: slip_data(w, v) for v in rows}, "spare": spare_tokens(w)}
+
+
+def spare_tokens(w: Who) -> list[dict]:
+    """For walk ins while there is no internet: high numbers, so they never meet a normal token."""
+    out = []
+    for d in service.doctors_of(w.s, w.clinic):
+        x, _ = service.session_now(w.clinic, d, w.now)
+        if x is None or service.on_leave(w.s, d, w.now.date()):
+            continue
+        used = w.s.scalar(select(func.max(Visit.number)).where(Visit.doctor_id == d.id, Visit.day == w.now.date(), Visit.session == x.id)) or 0
+        design = service.doc_conf(d).slip or service.conf(w.clinic).slip
+        first, tokens = max(service.SPARE, used) + 1, []
+        for n in range(first, first + 15):
+            code = security.code()
+            tokens.append({"number": n, "code": code, "qr": qr_svg(code), "token": service.token(d, n)})
+        out.append({"doctor": d.id, "session": x.id, "tokens": tokens,
+                    "slip": {"design": design.model_dump(), "mm": PAPERS[design.paper], "clinic": w.clinic.name, "names": w.clinic.names or {},
+                             "area": w.clinic.area, "doctor": ", ".join(t for t in (d.name, d.degree) if t), "reg": d.reg_no, "date": service.say_day(w.now.date())}})
+    return out
 
 
 class Late1(BaseModel):
@@ -584,8 +629,22 @@ class Late1(BaseModel):
     at: datetime
 
 
+class SpareWalkin(BaseModel):
+    doctor: int
+    session: Annotated[str, Field(max_length=12)]
+    number: Annotated[int, Field(gt=service.SPARE, le=service.SPARE + 999)]
+    code: Annotated[str, Field(pattern=r"^V[2-9A-HJ-NP-Z]{12}$")]
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    phone: Annotated[str, Field(max_length=20)] = ""
+    age: Annotated[int, Field(ge=0, le=120)] | None = None
+    sex: Literal["", "M", "F", "O"] = ""
+    lang: Literal["en", "ta", "te"] = "ta"
+    at: datetime
+
+
 class Sync(BaseModel):
-    arrived: Annotated[list[Late1], Field(max_length=300)]
+    arrived: Annotated[list[Late1], Field(max_length=300)] = []
+    walkins: Annotated[list[SpareWalkin], Field(max_length=100)] = []
 
 
 @api.post("/desk/sync")
@@ -601,8 +660,15 @@ def desk_sync(body: Sync, w: Me):
         at = x.at.replace(tzinfo=None)
         v.arrived_at = at if v.booked_at <= at <= w.now else w.now
         done += 1
+    changes = []
+    for x in sorted(body.walkins, key=lambda a: a.at):
+        v, new = service.spare_walkin(w.s, w.clinic, **x.model_dump())
+        done += new
+        if v.number != x.number:
+            d = w.s.get_one(Person, v.doctor_id)
+            changes.append({"name": v.patient.name, "old": service.token(d, x.number), "new": service.token(d, v.number)})
     changed(w)
-    return {"done": done}
+    return {"done": done, "changes": changes}
 
 
 @api.post("/visit/{vid}/papers")
@@ -613,6 +679,8 @@ def papers(vid: int, w: Me, files: Annotated[list[UploadFile], File()], first: A
     v = service.visit_of(w.s, w.clinic, vid)
     if v.state not in service.OPEN:
         raise Problem("This patient has already gone home", 409)
+    if v.patient.consent == "no":
+        raise Problem("This patient did not allow photos", 409, "consent")
     if len(files) > 80:
         raise Problem("Please add up to 80 pages at a time")
     last = min(last or v.day - timedelta(days=1), v.day)
@@ -724,11 +792,45 @@ def doctor_page(w: Me):
             "next": [{"id": v.id, "token": service.token(d, v.number), "name": v.patient.name, "lane": v.lane, "urgent": v.urgent,
                       "arrived": service.say_time(v.arrived_at)} for v in ahead[:3]]}
     if cur:
-        p = cur.patient
-        out["current"] = {"id": cur.id, "token": service.token(d, cur.number), "name": p.name, "age": p.age, "sex": p.sex,
-                          "allergy": p.allergy, "reason": cur.reason, "marks": cur.marks, "slips": slips_for(w, d, p),
-                          "since": cur.called_at.isoformat()}
+        out["current"] = patient_view(w, d, cur) | {"since": cur.called_at.isoformat()}
     return out
+
+
+def patient_view(w: Who, d: Person, v: Visit) -> dict:
+    from .records import photo_missing
+    p = v.patient
+    return {"id": v.id, "token": service.token(d, v.number), "name": p.name, "age": p.age, "sex": p.sex, "allergy": p.allergy, "reason": v.reason,
+            "marks": v.marks, "slips": slips_for(w, d, p), "missing": photo_missing(w, d, p)}
+
+
+@api.get("/doctor/pack")
+def doctor_pack(w: Me):
+    """The people who wait now, with their slips, so the doctor can go on when the internet stops."""
+    d = w.need("doctor")
+    x, _ = service.session_now(w.clinic, d, w.now)
+    if x is None:
+        return {"line": []}
+    ahead = service.the_line(w.s, w.clinic, d, service.visits(w.s, d, w.now.date(), x.id))
+    return {"line": [patient_view(w, d, v) | {"lane": v.lane, "urgent": v.urgent, "arrived": service.say_time(v.arrived_at)} for v in ahead[:12]]}
+
+
+class OfflineNext(BaseModel):
+    out: int | None = None               # who left the room
+    into: int | None = None              # who went in
+    at: datetime
+
+
+class DoctorSync(BaseModel):
+    steps: Annotated[list[OfflineNext], Field(max_length=100)]
+
+
+@api.post("/doctor/sync")
+def doctor_sync(body: DoctorSync, w: Me):
+    """The internet is back: every Next that the doctor pressed meanwhile, in order, at its real time."""
+    d = w.need("doctor")
+    done = service.replay(w.s, w.clinic, d, [(x.out, x.into, x.at.replace(tzinfo=None)) for x in body.steps])
+    changed(w)
+    return {"done": done}
 
 
 class Next(BaseModel):

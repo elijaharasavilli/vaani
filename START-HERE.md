@@ -55,10 +55,19 @@ The demo is made new when it is older than 2 hours, so nothing you type in the d
 5. Front desk: in "Now", take a photo (any picture), choose next visit, UPI, **Tablets given, finish**.
 6. Clinic owner > **Try it**: write `hi` like a patient on WhatsApp. Then **Rush**: 60 people book at once.
 7. Clinic owner > **Poster** > Open the booking page. Book like a patient.
-8. Waiting room: on the "Who is using this?" page, open **Waiting room screen**.
-9. Owner > **Settings**: change the timings. Nothing is fixed.
+8. Front desk > a patient in "Now" > **Use my phone as the camera**. Scan the code with your phone. Now the phone takes the slip photos.
+9. Doctor > **Patients**: search an old patient, open the slips.
+10. Switch the Wi-Fi off on a second device, or stop the server for a minute: Next, slip printing and walk ins go on.
+11. Waiting room: on the "Who is using this?" page, open **Waiting room screen**.
+12. Owner > **Settings**: change the timings. Nothing is fixed.
 
 On your phone (same Wi-Fi), open the address that the window shows after "On a phone".
+
+## Updating to a new version
+
+1. Stop the demo with Ctrl and C. Copy the new files over this folder.
+2. `.venv\Scripts\python -m pip install -r requirements.txt`
+3. Start it again. The data of the old version is brought up to date by itself, and a copy is kept first.
 
 ## Good to know
 

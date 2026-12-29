@@ -220,6 +220,7 @@ def visit_form(code: str, body: PatientForm, request: Request):
             if new.casefold() not in old.casefold():
                 v.patient.allergy = f"{old}, {new}".strip(", ")[:200]
         v.form_done = True
+        v.patient.consent, v.patient.consent_at = "yes", service.now_at(clinic)
         ring_later(s, clinic.id)
     return {"ok": True}
 

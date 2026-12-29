@@ -86,6 +86,8 @@ class Patient(Base):
     lang: Mapped[str] = mapped_column(String(2), default="ta")
     allergy: Mapped[str] = mapped_column(String(200), default="")
     old_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    consent: Mapped[str] = mapped_column(String(3), default="")  # yes, no, or empty when nobody asked yet
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime)
     created: Mapped[datetime] = mapped_column(DateTime)
     __table_args__ = (Index("patients_phone", "clinic_id", "phone"),)
 
@@ -237,3 +239,31 @@ class Admin(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)
     key: Mapped[str | None] = mapped_column(String(64))          # the browser that is signed in now
     key_ends: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Meta(Base):
+    """Small facts about this installation, for example the version of the data."""
+    __tablename__ = "meta"
+    key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
+class Camera(Base):
+    """A staff phone that a laptop allowed to add today's photos."""
+    __tablename__ = "cameras"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"))
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    target: Mapped[int | None] = mapped_column(Integer)
+    used: Mapped[bool] = mapped_column(Boolean, default=False)
+    ends: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Forget(Base):
+    """A doctor asked to delete one patient. It happens on this day."""
+    __tablename__ = "forgets"
+    doctor_id: Mapped[int] = mapped_column(ForeignKey("people.id"), primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), primary_key=True)
+    on: Mapped[date] = mapped_column(Date)

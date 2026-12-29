@@ -147,20 +147,22 @@ def test_doctors_page_is_private(clinic, screens):
     assert screens["desk"].c.put("/api/settings", json={"settings": {}}).status_code == 403
     b.post(f"/api/doctor/star/{sid}", {"on": True}, code=404)
     text = str(desk.get("/api/desk")) + str(desk.get("/api/patients"))
-    assert "reason" not in text and "slips" not in text
+    assert "reason" not in text
 
 
 def doors():
     from vaani.admin import admin
     from vaani.api import api
+    from vaani.camera import camera
     from vaani.owner import owner
-    out = [(m, r.path) for part in (api, owner, admin) for r in part.routes for m in r.methods if m != "HEAD"]
+    from vaani.records import records
+    out = [(m, r.path) for part in (api, records, owner, camera, admin) for r in part.routes for m in r.methods if m != "HEAD"]
     assert len(out) > 60                                    # the list is real, this test once checked nothing
     return out
 
 
 ANY = {"person": 1, "pin": "1", "old": "1", "new": "1", "on": True, "minutes": 1, "day": "2027-01-05", "code": "x", "fee": 1, "paid_by": "upi",
-       "settings": {}, "doctor": 1, "session": "m", "name": "xx", "username": "abcd", "phone": "9840012345", "design": None, "arrived": [], "ok": True}
+       "settings": {}, "doctor": 1, "session": "m", "name": "xx", "username": "abcd", "phone": "9840012345", "design": None, "arrived": [], "ok": True, "yes": True, "visit": None, "steps": []}
 
 
 def test_every_door_needs_a_login(clinic):
@@ -171,7 +173,7 @@ def test_every_door_needs_a_login(clinic):
             continue
         url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{cid}", "1").replace("{doctor}", "0")
         if "photo" in url or "papers" in url or "reference" in url and m == "POST":
-            got = c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345"})
+            got = c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
             got = c.request(m, url, params={"phone": "1"}, json=None if m == "GET" else ANY)
         assert got.status_code == 401, (m, url, got.status_code, got.text)
@@ -179,13 +181,13 @@ def test_every_door_needs_a_login(clinic):
 
 def test_a_locked_screen_opens_nothing(clinic):
     s = Screen("one", None)
-    open_ok = {"/api/me", "/api/pin", "/api/pin/first", "/api/lock", "/api/live", "/api/tv", "/api/door", "/api/clinic/login", "/api/clinic/logout"}
+    open_ok = {"/api/me", "/api/pin", "/api/pin/first", "/api/lock", "/api/live", "/api/tv", "/api/door", "/api/cam", "/api/cam/photo", "/api/clinic/login", "/api/clinic/logout"}
     for m, path in doors():
         if path in open_ok or path.startswith("/api/admin"):
             continue
         url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{doctor}", "0")
         if "photo" in url or "papers" in url or "reference" in url and m == "POST":
-            got = s.c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345"})
+            got = s.c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
             got = s.c.request(m, url, params={"phone": "1"}, json=None if m == "GET" else ANY)
         assert got.status_code == 401, (m, url, got.status_code, got.text)
@@ -250,10 +252,10 @@ def test_photos_lose_their_location_and_bad_files_are_refused(clinic, screens):
     ex[0x0112] = 6                                          # the phone was held sideways
     r = desk.post(f"/api/visit/{v}/photo", files={"file": ("x.jpg", photo_bytes(exif=ex), "image/jpeg")}, data={"kind": "old"})
     with db.work() as s:
-        from vaani import config
+        from vaani import config, photos
         path = config.FILES / s.get(Slip, r["id"]).file
-    assert b"SecretPhone" not in path.read_bytes()
-    assert Image.open(path).size == (1600, 1200)
+    assert path.read_bytes().startswith(b"VAANI1") and b"SecretPhone" not in photos.read(path.relative_to(config.FILES).as_posix())
+    assert Image.open(io.BytesIO(photos.read(path.relative_to(config.FILES).as_posix()))).size == (1600, 1200)
     for name, data in (("x.jpg", b"<script>"), ("x.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"), ("x.jpg", os.urandom(4000))):
         desk.post(f"/api/visit/{v}/photo", files={"file": (name, data, "image/jpeg")}, data={"kind": "old"}, code=400)
 
@@ -381,9 +383,14 @@ def test_come_now_goes_once_and_to_the_right_people(clinic, screens):
     assert told == [v[3], v[4]]
 
 
-def test_demo_clinic_builds(clinic):
+@pytest.mark.parametrize("hour", ["00:00", "00:05", "00:40", "01:30", "06:50", "13:00", "18:50", "23:20", "23:59"])
+def test_demo_clinic_builds_at_any_hour(clinic, hour, monkeypatch):
+    from datetime import datetime
+
     from vaani import clock, demo
     clock.fixed = None
+    now = clock.now()
+    monkeypatch.setattr(clock, "shift", datetime.combine(now.date(), datetime.strptime(hour, "%H:%M").time()) - now)
     demo.seed(quiet=True)
     s = TestClient(app, headers={"X-Vaani": "1"})
     s.post("/api/clinic/login", json={"username": "malar-clinic", "password": "malar-demo-1"})

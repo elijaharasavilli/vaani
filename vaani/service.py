@@ -26,6 +26,7 @@ from .settings import ClinicSettings, DoctorSettings, Session, minutes, sessions
 
 OPEN = ("booked", "waiting", "inside", "test", "counter")
 ALIVE = (*OPEN, "done")
+SPARE = 900                              # tokens above this were given without internet
 
 
 class Problem(Exception):
@@ -319,9 +320,63 @@ def arrive(s: Db, clinic: Clinic, v: Visit) -> None:
     if v.day != now.date():
         raise Problem(f"This token is for {say_day(v.day)}", 409, "day")
     called = s.scalar(select(func.max(Visit.number)).where(
-        Visit.doctor_id == v.doctor_id, Visit.day == v.day, Visit.session == v.session, Visit.called_at.is_not(None)))
+        Visit.doctor_id == v.doctor_id, Visit.day == v.day, Visit.session == v.session, Visit.called_at.is_not(None), Visit.number <= SPARE))
     v.lane = line.LATE if called and v.number < called else line.ONTIME
     v.state, v.arrived_at = "waiting", now
+
+
+def spare_walkin(s: Db, clinic: Clinic, doctor: int, session: str, number: int, code: str, name: str, phone: str, age: int | None,
+                 sex: str, lang: str, at: datetime) -> tuple[Visit, bool]:
+    """A walk in who got a spare token while there was no internet. Sent twice, it still counts once."""
+    now = now_at(clinic)
+    same = s.scalar(select(Visit).where(Visit.code == code))
+    if same:
+        if same.clinic_id != clinic.id:
+            raise Problem("This QR is not from this clinic", 409)
+        return same, False
+    d = doctor_of(s, clinic, doctor)
+    at = min(at.replace(tzinfo=None), now)
+    if at.date() != now.date():
+        raise Problem("This day is over", 409)
+    counter_row(s, d, now.date(), session)
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(Counter).where(Counter.doctor_id == d.id, Counter.day == now.date(), Counter.session == session).with_for_update())
+    taken = set(s.scalars(select(Visit.number).where(Visit.doctor_id == d.id, Visit.day == now.date(), Visit.session == session, Visit.number > SPARE)))
+    while number in taken:              # two laptops gave the same spare number
+        number += 1
+    if len(clean_phone(phone)) not in range(7, 16):
+        phone = ""                      # a wrong number must not lose the patient
+    v = Visit(code=code, clinic_id=clinic.id, doctor_id=d.id, patient=find_patient(s, clinic, name, phone, age, sex, lang, now), day=now.date(),
+              session=session, number=number, source="walkin", state="waiting", lane=line.ONTIME, urgent=False, reason="", marks=[], booked_at=at,
+              come_at=at, arrived_at=at, told_come=True, paid_by="", tablets="", reminded=False)
+    s.add(v)
+    s.flush()
+    return v, True
+
+
+def replay(s: Db, clinic: Clinic, doctor: Person, steps: list[tuple[int | None, int | None, datetime]]) -> int:
+    """Next, pressed without internet. A step that no longer fits is left out, never guessed."""
+    now, done = now_at(clinic), 0
+    x, _ = session_now(clinic, doctor, now)
+    if x is None:
+        return 0
+    counter_row(s, doctor, now.date(), x.id)
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == now.date(), Counter.session == x.id).with_for_update())
+    todays = visits(s, doctor, now.date(), x.id)
+    find = {v.id: v for v in todays}
+    for gone, into, at in sorted(steps, key=lambda t: t[2]):
+        at = min(at, now)
+        cur, nxt = inside(todays), find.get(into)
+        if cur and cur.id == gone:
+            cur.state, cur.out_at = "counter", max(at, cur.called_at)
+            done += 1
+            cur = None
+        if nxt and cur is None and nxt.state == "waiting":
+            nxt.state, nxt.called_at, nxt.out_at = "inside", max(at, nxt.arrived_at), None
+    s.flush()
+    come_now(s, clinic, doctor, todays, now)
+    return done
 
 
 def undo_arrive(v: Visit) -> None:
@@ -415,7 +470,7 @@ def call_next(s: Db, clinic: Clinic, doctor: Person, expect: int | None) -> Visi
 def come_now(s: Db, clinic: Clinic, doctor: Person, todays: list[Visit], now: datetime) -> None:
     n = conf(clinic).queue.come_now_before
     ahead = [v.id for v in the_line(s, clinic, doctor, todays)]
-    top = max((v.number for v in todays if v.called_at), default=0)
+    top = max((v.number for v in todays if v.called_at and v.number <= SPARE), default=0)
     away = [v for v in todays if v.state == "booked" and v.number > top]
     for i, v in enumerate(away):
         before = len([w for w in todays if w.id in ahead and (w.number < v.number or w.lane == line.LATE)]) + i
