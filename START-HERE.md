@@ -58,10 +58,18 @@ The demo is made new when it is older than 2 hours, so nothing you type in the d
 8. Front desk > a patient in "Now" > **Use my phone as the camera**. Scan the code with your phone. Now the phone takes the slip photos.
 9. Doctor > **Patients**: search an old patient, open the slips.
 10. Switch the Wi-Fi off on a second device, or stop the server for a minute: Next, slip printing and walk ins go on.
-11. Waiting room: on the "Who is using this?" page, open **Waiting room screen**.
+11. Waiting room: on the "Who is using this?" page, open **Waiting room screen** and press **Start the screen with sound**. When the doctor presses Next, the TV says the token and the name in English. If it does not, see "The TV does not say the name" below.
 12. Owner > **Settings**: change the timings. Nothing is fixed.
 
 On your phone (same Wi-Fi), open the address that the window shows after "On a phone".
+
+## The TV does not say the name
+
+The voice comes from the computer that is joined to the TV. Clinic owner > **Settings** > **TV screen** > **Play** tells you which voice it has.
+
+- No voice found: in Windows open Settings, Time and language, Speech, Add voices, **English (India)**. Then close and open the browser.
+- Microsoft Edge usually has more English voices than Chrome. Try the TV page in Edge if the names sound wrong.
+- The screen needs one press on **Start the screen with sound** after every restart. Browsers do not allow sound before that.
 
 ## Updating to a new version
 

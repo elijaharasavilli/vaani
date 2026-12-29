@@ -1,23 +1,14 @@
 // The waiting room screen, and the check in stand at the door.
 import { html, useState, useEffect, useRef, T, Icon, Logo, useLive, post, setLang, nameOf, clinicTime } from './core.js';
 import { Camera, useScanner } from './scan.js';
+import { sentence, call, wake, voices, ranked } from './say.js';
 
-const SAY = { en: (t, n, r) => `Token ${t}${n ? ', ' + n : ''}${r ? ', please go to room ' + r : ', please go in'}.`, ta: (t, n, r) => `டோக்கன் ${t}${n ? ', ' + n : ''}${r ? ', அறை ' + r + 'க்கு வாருங்கள்' : ', உள்ளே வாருங்கள்'}.`, te: (t, n, r) => `టోకెన్ ${t}${n ? ', ' + n : ''}${r ? ', గది ' + r + 'కు రండి' : ', లోపలికి రండి'}.` };
 const CALL = { en: 'Please go in', ta: 'உள்ளே வாருங்கள்', te: 'లోపలికి రండి' }, NEXT = { en: 'Next', ta: 'அடுத்து', te: 'తర్వాత' }, ROOM = { en: 'Room', ta: 'அறை', te: 'గది' };
-const VOICE = { en: 'en-IN', ta: 'ta-IN', te: 'te-IN' };
-
-let audio;
-/** Two soft notes, made by the browser, so there is always a sound even without a voice. */
-function chime() {
-  if (!audio) return Promise.resolve();
-  [[880, 0], [660, 0.22]].forEach(([f, at]) => { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at; o.frequency.value = f; o.connect(g); g.connect(audio.destination); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.7); o.start(t); o.stop(t + 0.75); });
-  return new Promise((r) => setTimeout(r, 850));
-}
-const voiceFor = (l) => { const all = speechSynthesis?.getVoices() || [], want = VOICE[l].toLowerCase(); return all.find((v) => v.lang.replace('_', '-').toLowerCase() === want) || all.find((v) => v.lang.toLowerCase().startsWith(l)); };
-const speak = (text, l) => new Promise((done) => { const v = voiceFor(l); if (!v) return done(false); const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = 0.88; const t = setTimeout(() => done(true), 12000); u.onend = u.onerror = () => { clearTimeout(t); done(true); }; speechSynthesis.speak(u); });
+const WAIT = { en: 'Please wait', ta: 'காத்திருக்கவும்', te: 'వేచి ఉండండి' }, HI = { en: 'Welcome', ta: 'வணக்கம்', te: 'స్వాగతం' };
 
 export function Tv({ me }) {
-  const { data: d, problem } = useLive('/api/tv', { every: 15 }), [on, setOn] = useState(false), seen = useRef(null), line = useRef(Promise.resolve()), [flash, setFlash] = useState({});
+  const { data: d, problem } = useLive('/api/tv', { every: 15 }), [on, setOn] = useState(false), seen = useRef(null), line = useRef(Promise.resolve()), [flash, setFlash] = useState({}), [mute, setMute] = useState(false);
+  const tv = d?.tv || { lang: 'en', voice: true, times: 2, speed: 'normal' }, l = tv.lang;
   useEffect(() => {
     if (!d) return;
     const now = Object.fromEntries(d.rooms.filter((r) => r.current).map((r) => [r.id, r.current.id + '|' + r.called])), old = seen.current; seen.current = now;
@@ -25,12 +16,12 @@ export function Tv({ me }) {
     d.rooms.filter((r) => r.current && now[r.id] !== old[r.id]).forEach((r) => {
       setFlash((f) => ({ ...f, [r.id]: now[r.id] }));
       if (!on) return;
-      const c = r.current, l = c.lang, text = SAY[l](`${c.letter} ${c.number}`.trim(), c.name, r.room);
-      line.current = line.current.then(async () => { await chime(); await speak(text, l); await new Promise((x) => setTimeout(x, 500)); await speak(text, l); });
+      const c = r.current, text = sentence(l, `${c.letter} ${c.number}`.trim(), c.say, r.room);
+      line.current = line.current.then(() => call(text, tv)).then((by) => setMute(tv.voice && !by)).catch(() => setMute(true));
     });
   }, [d]);
   useEffect(() => { let w; const ask = async () => { try { w = await navigator.wakeLock?.request('screen'); } catch { /* not allowed, the screen may sleep */ } }; if (on) ask(); const f = () => on && !document.hidden && ask(); document.addEventListener('visibilitychange', f); return () => { document.removeEventListener('visibilitychange', f); w?.release?.(); }; }, [on]);
-  const start = () => { audio = new AudioContext(); chime(); speechSynthesis?.getVoices(); document.documentElement.requestFullscreen?.().catch(() => {}); setOn(true); };
+  const start = () => { wake(); call('', { voice: false }); voices().then((all) => setMute(tv.voice && !ranked(all, l).length)); document.documentElement.requestFullscreen?.().catch(() => {}); setOn(true); };
   const [now, setNow] = useState(clinicTime()); useEffect(() => { const t = setInterval(() => setNow(clinicTime()), 5000); return () => clearInterval(t); }, []);
   const rooms = d?.rooms || [], many = rooms.length > 2;
   return html`<style>
@@ -43,11 +34,11 @@ export function Tv({ me }) {
     @media (prefers-reduced-motion:reduce){.tv .new{animation:none}}@media (max-aspect-ratio:1/1){.tv .rooms{flex-direction:column}}
   </style><div class="tv">
     <header style="display:flex;align-items:center;gap:2vmin;padding:0 1vmin"><span style="font-size:4.6vmin;letter-spacing:-.02em">${me.clinic.name}</span><span style="font-size:3vmin;color:#53635D">${[me.clinic.names.ta, me.clinic.names.te].filter(Boolean).join('  ')}</span><span style="flex:1"></span>
-      ${problem?.kind === 'offline' && html`<${Icon} n="wifi-off" s="28"/>`}<span style="font-size:4.2vmin;font-variant-numeric:tabular-nums">${(d ? clinicTime() : now).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase()}</span></header>
-    <div class="rooms" style="flex:1;min-height:0;display:flex;gap:2.4vmin">${rooms.map((r) => { const c = r.current, l = c?.lang || 'ta'; return html`<section class="rm" key=${r.id}><div style="display:flex;justify-content:space-between;gap:2vmin"><span style="font-size:3.4vmin">${r.doctor}</span>${r.room && html`<span style="font-size:3.4vmin;white-space:nowrap">${ROOM.en} ${r.room}</span>`}</div>
-      <div class=${`nowb ${c ? 'on' : ''} ${flash[r.id] ? 'new' : ''}`} key=${flash[r.id] || 'x'} aria-live="polite">${c ? html`<span class="big">${c.token}</span>${c.name && html`<span style=${`font-size:${c.name.length > 14 ? 4.6 : 6.6}vmin;line-height:1.15;margin-top:1.6vmin`}>${c.name}</span>`}<span lang=${l} style="font-size:3.4vmin;margin-top:1vmin;font-weight:500">${CALL[l]}</span>` : html`<span style="font-size:4vmin;color:#53635D">${r.late ? `${r.late} min late` : 'Please wait'}</span><span style="font-size:3.2vmin;color:#53635D;margin-top:1vmin">காத்திருக்கவும்  వేచి ఉండండి</span>`}</div>
-      <div><p style="margin:0 0 1vmin;color:#53635D;font-size:2.8vmin">${NEXT.en}  ${NEXT.ta}  ${NEXT.te}</p><div class="nx">${r.next.length ? r.next.map((x) => html`<span key=${x.id}>${x.token}</span>`) : html`<span style="background:#F1F5F3;color:#53635D">–</span>`}</div></div></section>`; })}
-      ${!rooms.length && html`<div class="rm" style="align-items:center;justify-content:center;text-align:center"><span style="font-size:6vmin">Welcome</span><span style="font-size:5vmin;margin-top:1vmin">வணக்கம்  స్వాగతం</span></div>`}</div>
+      ${on && mute && html`<span style="font-size:2.2vmin;color:#8A3B12">No voice on this device, only the bell</span>`}${problem?.kind === 'offline' && html`<${Icon} n="wifi-off" s="28"/>`}<span style="font-size:4.2vmin;font-variant-numeric:tabular-nums">${(d ? clinicTime() : now).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }).toUpperCase()}</span></header>
+    <div class="rooms" style="flex:1;min-height:0;display:flex;gap:2.4vmin">${rooms.map((r) => { const c = r.current; return html`<section class="rm" key=${r.id}><div style="display:flex;justify-content:space-between;gap:2vmin"><span style="font-size:3.4vmin">${r.doctor}</span>${r.room && html`<span style="font-size:3.4vmin;white-space:nowrap">${ROOM[l]} ${r.room}</span>`}</div>
+      <div class=${`nowb ${c ? 'on' : ''} ${flash[r.id] ? 'new' : ''}`} key=${flash[r.id] || 'x'} aria-live="polite">${c ? html`<span class="big">${c.token}</span>${c.name && html`<span style=${`font-size:${c.name.length > 14 ? 4.6 : 6.6}vmin;line-height:1.15;margin-top:1.6vmin`}>${c.name}</span>`}<span lang=${l} style="font-size:3.4vmin;margin-top:1vmin;font-weight:500">${CALL[l]}</span>` : html`<span style="font-size:4vmin;color:#53635D">${r.late ? `${r.late} min late` : WAIT[l]}</span>`}</div>
+      <div><p style="margin:0 0 1vmin;color:#53635D;font-size:2.8vmin">${NEXT[l]}</p><div class="nx">${r.next.length ? r.next.map((x) => html`<span key=${x.id}>${x.token}</span>`) : html`<span style="background:#F1F5F3;color:#53635D">–</span>`}</div></div></section>`; })}
+      ${!rooms.length && html`<div class="rm" style="align-items:center;justify-content:center;text-align:center"><span style="font-size:6vmin">${HI[l]}</span></div>`}</div>
     ${!on && html`<button type="button" onClick=${start} style="position:fixed;left:50%;bottom:4vmin;transform:translateX(-50%);border:0;border-radius:16px;background:#0F5A48;color:#fff;font:600 20px/1.3 'Instrument Sans',sans-serif;padding:18px 28px;cursor:pointer;box-shadow:0 18px 40px -14px rgba(10,30,24,.7)">Start the screen with sound</button>`}</div>`;
 }
 

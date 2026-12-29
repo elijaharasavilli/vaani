@@ -89,6 +89,14 @@ class Features(Base):
     ask_consent: bool = True             # ask once if the clinic may keep photos of the slips
 
 
+class Tv(Base):
+    """The waiting room screen. One language for the whole clinic. Names are switched in Features.say_names."""
+    lang: Literal["en"] = "en"           # "ta" and "te" are written in tv.js and say.js, add them here when a clinic needs them
+    voice: bool = True
+    times: Annotated[int, Field(ge=1, le=3)] = 2
+    speed: Literal["slow", "normal"] = "normal"
+
+
 class Screen(Base):
     lock_minutes: Annotated[int, Field(ge=1, le=120)] = 15
     check_time: Clock | None = None
@@ -144,6 +152,7 @@ class ClinicSettings(Base):
     queue: Queue = Field(default_factory=Queue)
     visit: Visit = Field(default_factory=Visit)
     features: Features = Field(default_factory=Features)
+    tv: Tv = Field(default_factory=Tv)
     screen: Screen = Field(default_factory=Screen)
     slip: SlipDesign = Field(default_factory=SlipDesign)
     texts: dict[str, dict[Lang, Annotated[str, Field(max_length=700)]]] = {}

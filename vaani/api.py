@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session as Db
 
-from . import config, db, live, photos, security, service
+from . import config, db, live, photos, saying, security, service
 from .models import Clinic, Device, Log, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
 from .settings import (
@@ -712,7 +712,7 @@ def tv(w: Me):
     """Only tokens, and names if the clinic wants them. Any signed in screen of the clinic may show it."""
     c, day = service.conf(w.clinic), w.now.date()
     names = c.features.say_names
-    out = {"clinic": w.clinic.name, "names": w.clinic.names or {}, "now": w.now.isoformat(), "say_names": names, "rooms": []}
+    out = {"clinic": w.clinic.name, "names": w.clinic.names or {}, "now": w.now.isoformat(), "say_names": names, "tv": c.tv.model_dump(), "rooms": []}
     for d in service.doctors_of(w.s, w.clinic):
         x, running = service.session_now(w.clinic, d, w.now)
         if x is None or service.on_leave(w.s, d, day):
@@ -722,8 +722,8 @@ def tv(w: Me):
         if not running and cur is None and not any(v.state == "waiting" for v in todays):
             continue
         def show(v: Visit, d: Person = d) -> dict:
-            return {"id": v.id, "token": service.token(d, v.number), "number": v.number, "letter": d.letter, "lang": v.patient.lang,
-                    "name": v.patient.name if names else None}
+            return {"id": v.id, "token": service.token(d, v.number), "number": v.number, "letter": d.letter,
+                    "name": v.patient.name if names else None, "say": saying.in_english(v.patient.name) if names else None}
         out["rooms"].append({"id": d.id, "doctor": d.name, "names": d.names or {}, "room": d.room, "current": show(cur) if cur else None,
                              "called": cur.called_at.isoformat() if cur else None,
                              "late": service.counter_row(w.s, d, day, x.id).late_minutes if not cur else 0,
