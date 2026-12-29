@@ -1,7 +1,8 @@
 """The queue rules, with no database, so they can be tested alone.
 
-Elijah's rule: a person who comes after their number was passed goes next, right after the
-patient who is inside. When many are late, one late and one on time person take turns.
+Elijah's rule: a person who comes after their number was passed lets one more person go in, and
+goes after that one. Token 1 comes while 2 is inside: 3, then 1, then 4. A clinic can change it to
+nobody or two people. When many are late, one late and one on time person take turns.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ class Waiting:
     arrived: float
     lane: str = ONTIME          # late, or back from a test, waits in the late lane
     urgent: bool = False
+    owed: int = 0               # a late person lets so many others go in first
 
 
 def order(waiting: Iterable[Waiting], last_lane: str = ONTIME, rule: str = "alternate") -> list[Waiting]:
@@ -31,13 +33,18 @@ def order(waiting: Iterable[Waiting], last_lane: str = ONTIME, rule: str = "alte
     if rule == "end":
         return urgent + ontime + late
     out, turn_late = list(urgent), last_lane != LATE
+    gone = 0
     while late or ontime:
-        if late and (turn_late or not ontime):
-            out.append(late.pop(0))
+        due = next((w for w in late if w.owed <= gone), None)
+        if late and (not ontime or (turn_late and due)):
+            pick = due or late[0]
+            late.remove(pick)
             turn_late = False
         else:
-            out.append(ontime.pop(0))
+            pick = ontime.pop(0)
             turn_late = True
+        out.append(pick)
+        gone += 1
     return out
 
 

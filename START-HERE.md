@@ -63,6 +63,21 @@ The demo is made new when it is older than 2 hours, so nothing you type in the d
 
 On your phone (same Wi-Fi), open the address that the window shows after "On a phone".
 
+## Try what is new in 1.2 (10 minutes)
+
+Open Chrome as Selvi (front desk). Open http://localhost:8000/tv in a **second window of the same Chrome** and press **Start the screen with sound**.
+
+1. **Doctor arrived.** Dr. Senthil is not here yet and token B1 is missing. Press **Doctor arrived**: B2 goes in and the TV calls the name.
+2. **Late rule.** Now open B1 in "To come" and press **Print slip**. Press Next a few times: B3, then B1, then B4.
+3. **Call again** and **Not here**, on the same line. Not here moves the patient back, the second time out of the queue.
+4. **Break.** Press Break and choose the minutes. The TV shows when the doctor is back. The doctor has the same button.
+5. **No internet.** On the front desk page press F12, open **Network** and change "No throttling" to **Offline**. Close nothing. Press Next on the front desk: the TV still calls the name. Change it back: everything is saved.
+6. **Own sentence.** Clinic owner > Settings > TV screen > Your own sentences.
+7. **Late people.** Clinic owner > Settings > Queue: 0, 1 or 2 people go in before a late person.
+8. **TV with a code.** Open the /tv page in an Incognito window. It shows six numbers. Type them in Settings > Join a TV.
+
+For a real clinic without internet: join the TV with an HDMI cable to the counter laptop, extend the screen, and keep both windows open.
+
 ## The TV does not say the name
 
 The voice comes from the computer that is joined to the TV. Clinic owner > **Settings** > **TV screen** > **Play** tells you which voice it has.

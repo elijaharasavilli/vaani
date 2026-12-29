@@ -8,7 +8,10 @@ New here? Read [START-HERE.md](START-HERE.md).
 
 | Place | What |
 |---|---|
-| `vaani/line.py` | The queue rule. Pure, no database. Late and on time people take turns |
+| `vaani/line.py` | The queue rule. Pure, no database. A late person lets one more go in, then late and on time people take turns |
+| `vaani/room.py` | Doctor arrived, Next, Call again, Not here and Break, for the doctor and the counter |
+| `vaani/tv.py` | The waiting room screen, and joining a TV with a code |
+| `vaani/static/js/line.js` | The same queue rule in the browser, so the counter and its TV window go on without internet |
 | `vaani/service.py` | Everything that happens in a clinic, from booking to going home |
 | `vaani/settings.py` | Everything a clinic can change. No time, day or price is in the code |
 | `vaani/chat.py` | Booking by conversation, for WhatsApp and calls |

@@ -154,14 +154,14 @@ def seed(password: str = "malar-demo-1", pin: str = "2580", quiet: bool = False)
         for d, doc in ((kavitha.id, kavitha), (senthil.id, senthil)):
             queue = order[d]
             here = 13 if d == kavitha.id else 9
-            skip = {4} if d == kavitha.id else set()
+            skip = {4} if d == kavitha.id else {0}      # B1 is missing, and Dr. Senthil has not arrived: press "Doctor arrived"
             for i, v in enumerate(queue[:here]):
                 if i in skip:
                     continue
                 clock.fixed = at(start - timedelta(minutes=12) + timedelta(minutes=2 * i))
                 service.arrive(s, clinic, v)
             t = start
-            for _ in range(7 if d == kavitha.id else 5):
+            for _ in range(7 if d == kavitha.id else 0):
                 t += min(timedelta(minutes=rnd.randint(4, 7)), (real - start) / 7)
                 clock.fixed = t = t.replace(microsecond=0)
                 todays = service.visits(s, doc, day, sid)

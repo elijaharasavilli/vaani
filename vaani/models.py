@@ -73,6 +73,7 @@ class Device(Base):
     name: Mapped[str] = mapped_column(String(80), default="")
     seen: Mapped[datetime] = mapped_column(DateTime)
     keep: Mapped[bool] = mapped_column(Boolean, default=True)
+    only: Mapped[str] = mapped_column(String(4), default="")     # "tv": joined with a code, may only show the waiting room
 
 
 class Patient(Base):
@@ -100,6 +101,9 @@ class Counter(Base):
     session: Mapped[str] = mapped_column(String(12), primary_key=True)
     last: Mapped[int] = mapped_column(Integer, default=0)
     late_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    came_at: Mapped[datetime | None] = mapped_column(DateTime)   # the doctor is in the clinic since
+    back_at: Mapped[datetime | None] = mapped_column(DateTime)   # on a break until
+    again: Mapped[int] = mapped_column(Integer, default=0)       # goes up by one with each "Call again"
 
 
 class Visit(Base):
@@ -118,6 +122,9 @@ class Visit(Base):
     # booked, waiting, inside, test, counter, done, cancelled, missed
     lane: Mapped[str] = mapped_column(String(8), default="ontime")
     urgent: Mapped[bool] = mapped_column(Boolean, default=False)
+    calls: Mapped[int] = mapped_column(Integer, default=0)       # how often this patient went in
+    due: Mapped[int] = mapped_column(Integer, default=0)         # a late patient goes in after so many calls of this session
+    misses: Mapped[int] = mapped_column(Integer, default=0)      # called, but was not there
     reason: Mapped[str] = mapped_column(String(300), default="")
     marks: Mapped[list] = mapped_column(JSON, default=list)
     booked_at: Mapped[datetime] = mapped_column(DateTime)

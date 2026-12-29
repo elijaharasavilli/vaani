@@ -69,6 +69,7 @@ class Queue(Base):
     minutes_per_patient: Annotated[int, Field(ge=1, le=120)] = 8
     learn_speed: bool = True
     late_rule: Literal["alternate", "next", "end"] = "alternate"
+    late_after: Annotated[int, Field(ge=0, le=2)] = 1            # with "alternate": so many people go in before the late one
     come_now_before: Annotated[int, Field(ge=0, le=20)] = 2
     late_choices: list[Annotated[int, Field(ge=1, le=240)]] = [10, 15, 30]
 
@@ -89,12 +90,37 @@ class Features(Base):
     ask_consent: bool = True             # ask once if the clinic may keep photos of the slips
 
 
+TV_BLANKS = ("token", "name", "room", "doctor")
+TV_WORDS = {"call": "Token {token}, {name}. Please go to room {room}.", "noroom": "Token {token}, {name}. Please go in.",
+            "again": "Calling again.", "ready": "Next is token {token}, {name}. Please be ready."}
+
+
 class Tv(Base):
     """The waiting room screen. One language for the whole clinic. Names are switched in Features.say_names."""
     lang: Literal["en"] = "en"           # "ta" and "te" are written in tv.js and say.js, add them here when a clinic needs them
     voice: bool = True
     times: Annotated[int, Field(ge=1, le=3)] = 2
     speed: Literal["slow", "normal"] = "normal"
+    ready: bool = True                   # after a call, also say who is next
+    words: dict[Literal["call", "noroom", "again", "ready"], Annotated[str, Field(max_length=200)]] = {}      # own sentences, else TV_WORDS
+
+    @field_validator("words")
+    @classmethod
+    def can_be_said(cls, v):
+        out = {}
+        for k, text in v.items():
+            text = " ".join(text.split())
+            if not text or text == TV_WORDS[k]:
+                continue
+            wrong = [x for x in re.findall(r"\{([^}]*)\}?", text) if x not in TV_BLANKS]
+            if wrong or text.count("{") != text.count("}"):
+                raise ValueError(f"The TV does not know {{{wrong[0] if wrong else ''}}}. Use the buttons to add name, token, room or doctor")
+            if re.search(r"[^\u0000-\u024F\u2000-\u206F]", text):
+                raise ValueError("Please write the sentence of the TV in English letters. Its voice is English")
+            if k != "again" and not re.search(r"\{(token|name)\}", text):
+                raise ValueError("The sentence of the TV needs the token or the name, or nobody knows who is called")
+            out[k] = text
+        return out
 
 
 class Screen(Base):

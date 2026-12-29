@@ -16,7 +16,9 @@ from .camera import camera
 from .owner import owner, phone_api
 from .public import open_api
 from .records import records
+from .room import room
 from .service import Problem
+from .tv import tv
 from .whatsapp import hook
 
 STATIC = Path(__file__).parent / "static"
@@ -33,7 +35,7 @@ async def life(_: FastAPI):
 
 
 app = FastAPI(title="Vaani", version=__version__, lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-for part in (api, records, owner, phone_api, open_api, camera, admin, hook):
+for part in (api, room, tv, records, owner, phone_api, open_api, camera, admin, hook):
     app.include_router(part)
 
 

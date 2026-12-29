@@ -71,7 +71,10 @@ def lock_after(clinic: Clinic, person: Person) -> int:
     return own or service.conf(clinic).screen.lock_minutes
 
 
-def who(vaani: Annotated[str | None, Cookie()] = None, x_quiet: Annotated[str | None, Header()] = None):
+TV_DOORS = {"/api/me", "/api/tv", "/api/live", "/api/clinic/logout"}      # all that a TV joined with a code may open
+
+
+def who(request: Request, vaani: Annotated[str | None, Cookie()] = None, x_quiet: Annotated[str | None, Header()] = None):
     if not vaani:
         raise Problem("Please sign in to your clinic", 401, "signin")
     with db.work() as s:
@@ -79,11 +82,13 @@ def who(vaani: Annotated[str | None, Cookie()] = None, x_quiet: Annotated[str | 
         clinic = s.get(Clinic, d.clinic_id) if d else None
         if d is None or clinic is None or not clinic.active:
             raise Problem("Please sign in to your clinic", 401, "signin")
+        if d.only == "tv" and request.url.path not in TV_DOORS:
+            raise Problem("This screen can only show the waiting room", 403)
         now = service.now_at(clinic)
         person = s.get(Person, d.person_id) if d.person_id else None
         if person and (not person.active or now - d.seen > timedelta(minutes=lock_after(clinic, person))):
             d.person_id = person = None
-        if x_quiet != "1":          # a screen refreshing by itself is not a person working
+        if x_quiet != "1" or d.only == "tv":          # a screen refreshing by itself is not a person working
             d.seen = now
         yield Who(s, clinic, d, person, now)
 
@@ -147,8 +152,9 @@ def card(p: Person) -> dict:
 
 @api.get("/me")
 def me(w: Me):
-    people = w.s.scalars(select(Person).where(Person.clinic_id == w.clinic.id, Person.active).order_by(Person.id))
-    return {"clinic": {"name": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area},
+    tv = w.device.only == "tv"
+    people = [] if tv else w.s.scalars(select(Person).where(Person.clinic_id == w.clinic.id, Person.active).order_by(Person.id))
+    return {"tv": tv, "clinic": {"name": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area},
             "people": [card(p) for p in people], "person": card(w.person) if w.person else None,
             "prefs": own_prefs(w.person) if w.person else {"lang": "en", "text_size": 0},
             "features": service.conf(w.clinic).features.model_dump(), "demo": config.DEMO, "testing": service.testing(),
@@ -260,6 +266,8 @@ def visit_row(w: Who, v: Visit, doctor: Person) -> dict:
             "urgent": v.urgent, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "lang": p.lang, "allergy": p.allergy,
             "source": v.source, "come_at": service.say_time(v.come_at), "come": v.come_at.isoformat(), "fee": v.fee, "paid_by": v.paid_by,
             "next_visit": v.next_visit.isoformat() if v.next_visit else None, "tablets": v.tablets, "code": v.code,
+            "number": v.number, "calls": v.calls, "due": v.due, "misses": v.misses, "say": saying.in_english(p.name),
+            "arrived_at": v.arrived_at.isoformat() if v.arrived_at else None, "called_at": v.called_at.isoformat() if v.called_at else None,
             "arrived": service.say_time(v.arrived_at) if v.arrived_at else None, "old_done": p.old_done, "consent": p.consent}
 
 
@@ -268,7 +276,8 @@ def desk(w: Me):
     w.need("desk")
     c, day = service.conf(w.clinic), w.now.date()
     out = {"now": w.now.isoformat(), "day": service.say_day(day), "features": c.features.model_dump(),
-           "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "doctors": [], "visits": [],
+           "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "late_after": c.queue.late_after,
+           "late_choices": c.queue.late_choices, "tv": c.tv.model_dump(), "doctors": [], "visits": [],
            "check": print_check(w, c), "wait_list": waiting_rows(w, day), "paused": c.booking.paused}
     pictures: dict[int, list[int]] = {}
     for vid, sid in w.s.execute(select(Slip.visit_id, Slip.id).where(Slip.clinic_id == w.clinic.id, Slip.day == day, Slip.kind == "slip").order_by(Slip.id)):
@@ -282,8 +291,8 @@ def desk(w: Me):
             todays = service.visits(w.s, d, day, x.id)
             ids = {v.id: i for i, v in enumerate(service.the_line(w.s, w.clinic, d, todays))}
             per = service.pace(w.clinic, d, todays)
-            cur = service.inside(todays)
-            left = max(0.0, per - (w.now - cur.called_at).total_seconds() / 60) if cur else 0.0
+            cur, line_row = service.inside(todays), service.counter_row(w.s, d, day, x.id)
+            left = service.minutes_left(cur, per, line_row, w.now)
             for v in todays:
                 row = visit_row(w, v, d) | {"slips": pictures.get(v.id, [])}
                 if v.id in ids:
@@ -295,7 +304,7 @@ def desk(w: Me):
                 if v.state == "inside":
                     row["inside_minutes"] = int((w.now - v.called_at).total_seconds() // 60)
                 out["visits"].append(row)
-            waits = [(v.called_at - v.arrived_at).total_seconds() / 60 for v in todays if v.called_at and v.arrived_at]
+            waits = [(v.called_at - v.arrived_at).total_seconds() / 60 for v in todays if v.called_at and v.arrived_at and v.called_at >= v.arrived_at]
             came: dict[str, dict[str, int]] = {}
             for v in todays:
                 if v.arrived_at:
@@ -303,7 +312,8 @@ def desk(w: Me):
                     came.setdefault(k, {}).setdefault(v.source, 0)
                     came[k][v.source] += 1
             info |= {"session": {"id": x.id, "name": x.name, "start": x.start, "end": x.end}, "pace": per,
-                     "waits": waits, "came": came}
+                     "waits": waits, "came": came, "here": service.say_time(line_row.came_at) if line_row.came_at else None,
+                     "back": service.back_words(line_row, w.now), "again": line_row.again, "late": line_row.late_minutes}
         out["doctors"].append(info)
     return out
 
@@ -642,31 +652,45 @@ class SpareWalkin(BaseModel):
     at: datetime
 
 
+class Step(BaseModel):
+    """Next or Not here, pressed at the counter without internet. The codes are the ones in the QR."""
+    doctor: int
+    out: Annotated[str, Field(max_length=24)] | None = None      # who left the room
+    into: Annotated[str, Field(max_length=24)] | None = None     # who went in
+    missing: bool = False                                        # the one who left was not there at all
+    at: datetime
+
+
 class Sync(BaseModel):
     arrived: Annotated[list[Late1], Field(max_length=300)] = []
     walkins: Annotated[list[SpareWalkin], Field(max_length=100)] = []
+    steps: Annotated[list[Step], Field(max_length=300)] = []
 
 
 @api.post("/desk/sync")
 def desk_sync(body: Sync, w: Me):
-    """The internet is back: people who arrived meanwhile join in the order they really came."""
+    """The internet is back: everything that happened meanwhile is played again, in the order it really happened."""
     w.need("desk")
-    done = 0
-    for x in sorted(body.arrived, key=lambda a: a.at):
-        v = w.s.get(Visit, x.id)
-        if v is None or v.clinic_id != w.clinic.id or v.state not in ("booked", "missed") or v.day != w.now.date():
-            continue
-        service.arrive(w.s, w.clinic, v)
+    done, changes, seen = 0, [], {d.id: d for d in service.doctors_of(w.s, w.clinic)}
+    for x in sorted([*body.arrived, *body.walkins, *body.steps], key=lambda a: (a.at.replace(tzinfo=None), isinstance(a, Step))):
         at = x.at.replace(tzinfo=None)
-        v.arrived_at = at if v.booked_at <= at <= w.now else w.now
-        done += 1
-    changes = []
-    for x in sorted(body.walkins, key=lambda a: a.at):
-        v, new = service.spare_walkin(w.s, w.clinic, **x.model_dump())
-        done += new
-        if v.number != x.number:
-            d = w.s.get_one(Person, v.doctor_id)
-            changes.append({"name": v.patient.name, "old": service.token(d, x.number), "new": service.token(d, v.number)})
+        if isinstance(x, Late1):
+            v = w.s.get(Visit, x.id)
+            if v is None or v.clinic_id != w.clinic.id or v.state not in ("booked", "missed") or v.day != w.now.date():
+                continue
+            service.arrive(w.s, w.clinic, v)
+            v.arrived_at = at if v.booked_at <= at <= w.now else w.now
+            done += 1
+        elif isinstance(x, SpareWalkin):
+            v, new = service.spare_walkin(w.s, w.clinic, **x.model_dump())
+            done += new
+            if v.number != x.number:
+                d = w.s.get_one(Person, v.doctor_id)
+                changes.append({"name": v.patient.name, "old": service.token(d, x.number), "new": service.token(d, v.number)})
+        elif x.doctor in seen and at.date() == w.now.date():
+            ids = dict(w.s.execute(select(Visit.code, Visit.id).where(Visit.clinic_id == w.clinic.id, Visit.code.in_([x.out or "", x.into or ""]))).all())
+            service.replay(w.s, w.clinic, seen[x.doctor], [(ids.get(x.out), ids.get(x.into), at, x.missing)])
+        w.s.flush()
     changed(w)
     return {"done": done, "changes": changes}
 
@@ -706,31 +730,7 @@ def papers(vid: int, w: Me, files: Annotated[list[UploadFile], File()], first: A
     return {"pages": len(names), "blurred": blurred}
 
 
-# ---------------------------------------------------------------- the waiting room screen
-@api.get("/tv")
-def tv(w: Me):
-    """Only tokens, and names if the clinic wants them. Any signed in screen of the clinic may show it."""
-    c, day = service.conf(w.clinic), w.now.date()
-    names = c.features.say_names
-    out = {"clinic": w.clinic.name, "names": w.clinic.names or {}, "now": w.now.isoformat(), "say_names": names, "tv": c.tv.model_dump(), "rooms": []}
-    for d in service.doctors_of(w.s, w.clinic):
-        x, running = service.session_now(w.clinic, d, w.now)
-        if x is None or service.on_leave(w.s, d, day):
-            continue
-        todays = service.visits(w.s, d, day, x.id)
-        cur = service.inside(todays)
-        if not running and cur is None and not any(v.state == "waiting" for v in todays):
-            continue
-        def show(v: Visit, d: Person = d) -> dict:
-            return {"id": v.id, "token": service.token(d, v.number), "number": v.number, "letter": d.letter,
-                    "name": v.patient.name if names else None, "say": saying.in_english(v.patient.name) if names else None}
-        out["rooms"].append({"id": d.id, "doctor": d.name, "names": d.names or {}, "room": d.room, "current": show(cur) if cur else None,
-                             "called": cur.called_at.isoformat() if cur else None,
-                             "late": service.counter_row(w.s, d, day, x.id).late_minutes if not cur else 0,
-                             "next": [show(v) for v in service.the_line(w.s, w.clinic, d, todays)[:4]]})
-    return out
-
-
+# ---------------------------------------------------------------- the check in stand
 class DoorIn(BaseModel):
     code: Annotated[str, Field(max_length=200)] = ""
     token: Annotated[str, Field(max_length=8)] = ""
@@ -782,8 +782,9 @@ def doctor_page(w: Me):
     cur = service.inside(todays)
     outs = [v for v in todays if v.out_at]
     last = max(outs, key=lambda v: (v.out_at, v.called_at)) if outs else None
+    row = service.counter_row(w.s, d, day, x.id)
     out |= {"session": {"id": x.id, "name": x.name, "start": x.start, "end": x.end, "running": running},
-            "late": service.counter_row(w.s, d, day, x.id).late_minutes,
+            "late": row.late_minutes, "back": service.back_words(row, w.now),
             "seen": len([v for v in todays if v.state in ("counter", "done", "test")]),
             "booked": len([v for v in todays if v.state in service.ALIVE]), "waiting": len(ahead),
             "away": len([v for v in todays if v.state == "booked"]),
@@ -828,7 +829,7 @@ class DoctorSync(BaseModel):
 def doctor_sync(body: DoctorSync, w: Me):
     """The internet is back: every Next that the doctor pressed meanwhile, in order, at its real time."""
     d = w.need("doctor")
-    done = service.replay(w.s, w.clinic, d, [(x.out, x.into, x.at.replace(tzinfo=None)) for x in body.steps])
+    done = service.replay(w.s, w.clinic, d, [(x.out, x.into, x.at.replace(tzinfo=None), False) for x in body.steps])
     changed(w)
     return {"done": done}
 

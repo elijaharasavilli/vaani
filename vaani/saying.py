@@ -74,3 +74,8 @@ def in_english(name: str) -> str:
         if w:
             words.append(w)
     return " ".join(words)
+
+
+def doctor(name: str) -> str:
+    """Dr. A. Kavitha is said as Doctor A Kavitha. Some voices read Dr as drive."""
+    return re.sub(r"^Dr\b", "Doctor", in_english(name))

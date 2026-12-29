@@ -1,6 +1,7 @@
 // The doctor's private page: one patient, the old slips, one big Next button. Nothing to type.
 import { html, useState, useEffect, useRef, T, Icon, Seg, Shell, Modal, Field, Loading, LangAndSize, ChangePin, Switch, api, get, post, useLive, toast, oops, sure, setLang, nameOf, clinicTime } from './core.js';
 import { Report } from './report.js';
+import { BreakBox, backWord } from './rooms.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 const stamp = () => { const d = clinicTime(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
@@ -55,6 +56,10 @@ function Today({ d, live, O }) {
     O.save([...O.steps, step]);
     if (c) toast(T('{t} is finished', { t: c.token }), { undo: () => { lastNext.current = 0; O.save(kept.get().slice(0, -1)); }, word: T('Bring back') });
   };
+  const room = (what, body) => post(`/api/room/${d.me.id}/${what}`, body);
+  const again = () => call(async () => { await room('again'); toast(T('The TV calls {t} again', { t: c.token })); });
+  const missing = () => call(async () => { const r = await room('not-here', { expect: c.id }); toast(r.waits ? T('{t} is called again later', { t: c.token }) : T('{t} is off the queue until the patient comes', { t: c.token }), { undo: () => call(() => room('not-here/undo', { visit: r.visit })) }); });
+  const rest = (minutes) => call(() => room('break', { minutes }));
   const next = () => call(async () => {
     if (!c && !d.next.length) return;
     lastNext.current = Date.now();
@@ -77,12 +82,14 @@ function Today({ d, live, O }) {
     <header class="card" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;padding:14px 16px">
       ${c ? html`<span class="tk" style="background:#FFC61A;height:60px;min-width:74px;padding:0 12px;font-size:27px;border-radius:14px">${c.token}</span><div style="min-width:0;flex:0 1 auto"><h1 style="font-size:25px;line-height:1.2;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere">${c.name}</h1><p class="mut" style="font-size:16px">${age(c)}</p></div>
         ${c.allergy && html`<span class="chip r" style="font-size:16px;padding:9px 15px;border-radius:10px;white-space:normal"><${Icon} n="triangle-alert" s="19"/>${T('Allergy: {a}', { a: c.allergy })}</span>`}`
-      : html`<div><h1 style="font-size:25px;line-height:1.2;font-weight:600">${T('Nobody is inside')}</h1><p class="mut" style="font-size:16px">${d.waiting ? T('{n} waiting', { n: d.waiting }) : T('{n} booked, not here yet', { n: d.away })}</p></div>`}
+      : html`<div><h1 style="font-size:25px;line-height:1.2;font-weight:600">${d.back ? backWord(d.back) : T('Nobody is inside')}</h1><p class="mut" style="font-size:16px">${d.waiting ? T('{n} waiting', { n: d.waiting }) : T('{n} booked, not here yet', { n: d.away })}</p></div>`}
       <span class="sp"></span>
+      ${d.back && !O.off && html`<button type="button" class="btn w" style="min-height:60px" onClick=${() => rest(0)}>${T('I’m back')}</button>`}
       <button type="button" class="btn hb" style="min-width:250px;min-height:60px;font-size:18px" disabled=${!c && !n} onClick=${next}>${word}${n && html`<${Icon} n="arrow-right" s="22"/>`}</button></header>
     <div class="dgrid">
       <${Slips} c=${c} key=${c?.id || 0} live=${live}/>
       <div class="col">
+        ${c && !O.off && html`<div class="row" style="gap:8px"><button type="button" class="btn w" style="flex:1;padding:8px" onClick=${again}><${Icon} n="volume-2"/>${T('Call again')}</button><button type="button" class="btn w" style="flex:1;padding:8px" onClick=${missing}>${T('Not here')}</button></div>`}
         ${c && html`<section class="card" style="padding:18px"><p class="mut sm">${T('Reason for today')}</p><p style="font-size:19px;font-weight:600;line-height:1.35;margin-top:3px;overflow-wrap:anywhere">${c.reason || T('Not written')}</p>
           ${c.marks?.length > 0 && html`<${Body} marks=${c.marks}/>`}
           <button type="button" class="btn s" style="width:100%;margin-top:14px" disabled=${O.off} onClick=${() => call(async () => { await post(`/api/doctor/test/${c.id}`); toast(T('{t} is sent for a test. No new token is needed.', { t: c.token })); })}><${Icon} n="flask-conical"/>${T('Send for a test')}</button></section>`}
@@ -91,10 +98,12 @@ function Today({ d, live, O }) {
           ${!d.next.length && html`<p class="mut" style="padding:8px 0 14px">${T('Nobody is waiting')}</p>`}
           ${d.waiting > d.next.length && html`<p class="mut sm" style="border-top:1px solid var(--line);padding:10px 0">${T('and {n} more', { n: d.waiting - d.next.length })}</p>`}
           <div class="stack" style="margin-top:auto;padding-top:12px">${d.can_bring_back && html`<button type="button" class="btn w" onClick=${back}><${Icon} n="undo-2"/>${T('Bring back {t}', { t: d.can_bring_back })}</button>`}
+          ${!d.back && html`<button type="button" class="btn w" disabled=${O.off} onClick=${() => setBox('break')}><${Icon} n="clock"/>${T('Take a break')}</button>`}
           <div class="row" style="gap:8px"><button type="button" class="btn w" style="flex:1;padding:8px" disabled=${O.off} onClick=${() => setBox('late')}><${Icon} n="clock"/>${d.late ? T('{n} min late', { n: d.late }) : T('I’m late')}</button><button type="button" class="btn w" style="flex:1;padding:8px" disabled=${O.off} onClick=${() => setBox('leave')}><${Icon} n="calendar"/>${T('Leave')}</button></div></div></section>
       </div>
     </div>
     ${box === 'late' && html`<${Modal} title=${T('How late today?')} close=${() => setBox(null)}><p class="mut" style="margin-bottom:14px;font-size:16px">${T('{n} people who are not here yet get a message with the new time.', { n: d.away })}</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px">${d.late_choices.map((m) => html`<button type="button" class="btn w" key=${m} style="min-height:60px;font-size:18px" onClick=${() => { setBox(null); call(async () => { const r = await post('/api/doctor/late', { minutes: m }); toast(T('{n} people were told: {m} min late', { n: r.told, m })); }); }}>${T('{n} min', { n: m })}</button>`)}${d.late > 0 && html`<button type="button" class="btn s" style="min-height:60px" onClick=${() => { setBox(null); call(() => post('/api/doctor/late', { minutes: 0 })); }}>${T('On time again')}</button>`}</div><//>`}
+    ${box === 'break' && html`<${BreakBox} choices=${d.late_choices} close=${() => setBox(null)} pick=${rest}/>`}
     ${box === 'leave' && html`<${Leave} close=${() => setBox(null)}/>`}`;
 }
 

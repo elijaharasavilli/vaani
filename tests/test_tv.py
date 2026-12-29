@@ -32,7 +32,7 @@ def test_tv_shows_the_typed_name_and_says_it_in_english(clinic, screens):
     now = d["rooms"][0]["current"]
     assert now["name"] == "முருகன்" and now["say"] == "Murugan"
     assert "lang" not in now                                # the clinic's language counts, not the patient's
-    assert d["tv"] == {"lang": "en", "voice": True, "times": 2, "speed": "normal"}
+    assert d["tv"] == {"lang": "en", "voice": True, "times": 2, "speed": "normal", "ready": True, "words": {}}
 
 
 def test_no_name_leaves_the_server_when_names_are_off(clinic, screens):

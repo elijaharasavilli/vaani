@@ -13,6 +13,15 @@ def test_elijahs_example():
     assert nums(w, ONTIME) == [5, 7, 3, 8, 9]
 
 
+def test_one_person_goes_in_before_the_late_one():
+    # Elijah, 29 Dec 2026: 2 is inside, 1 comes. 3 goes in, then 1, then 4.
+    line = [Waiting(1, 1, 10, LATE, owed=1), Waiting(3, 3, 1), Waiting(4, 4, 2), Waiting(5, 5, 3)]
+    assert nums(line) == [3, 1, 4, 5]
+    assert nums([Waiting(1, 1, 10, LATE, owed=2), *line[1:]]) == [3, 4, 1, 5]
+    assert nums([Waiting(1, 1, 10, LATE, owed=2)]) == [1]                    # nobody else is here, so nobody waits
+    assert nums([*line, Waiting(9, 9, 11, LATE, owed=1)]) == [3, 1, 4, 9, 5]
+
+
 def test_after_a_late_person_somebody_on_time_goes():
     w = [Waiting(3, 3, 11, LATE), Waiting(7, 7, 1), Waiting(8, 8, 2)]
     assert nums(w, LATE) == [7, 3, 8]

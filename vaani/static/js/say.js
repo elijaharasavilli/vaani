@@ -1,7 +1,17 @@
 // The waiting room's voice. It uses the voices of the computer or TV that it runs on.
 export const VOICE = { en: 'en-IN', ta: 'ta-IN', te: 'te-IN' }, SPEED = { slow: 0.75, normal: 0.9 };
-const SAY = { en: (t, n, r) => `Token ${t}${n ? ', ' + n : ''}. ${r ? 'Please go to room ' + r : 'Please go in'}.`, ta: (t, n, r) => `டோக்கன் ${t}${n ? ', ' + n : ''}${r ? ', அறை ' + r + 'க்கு வாருங்கள்' : ', உள்ளே வாருங்கள்'}.`, te: (t, n, r) => `టోకెన్ ${t}${n ? ', ' + n : ''}${r ? ', గది ' + r + 'కు రండి' : ', లోపలికి రండి'}.` };
-export const sentence = (l, token, name, room) => (SAY[l] || SAY.en)(token, name, room);
+// "en" must be the same as TV_WORDS in settings.py. A clinic can change every sentence.
+export const WORDS = {
+  en: { call: 'Token {token}, {name}. Please go to room {room}.', noroom: 'Token {token}, {name}. Please go in.', again: 'Calling again.', ready: 'Next is token {token}, {name}. Please be ready.' },
+  ta: { call: 'டோக்கன் {token}, {name}, அறை {room}க்கு வாருங்கள்.', noroom: 'டோக்கன் {token}, {name}, உள்ளே வாருங்கள்.', again: 'மீண்டும் அழைக்கிறோம்.', ready: 'அடுத்து டோக்கன் {token}, {name}. தயாராக இருங்கள்.' },
+  te: { call: 'టోకెన్ {token}, {name}, గది {room}కు రండి.', noroom: 'టోకెన్ {token}, {name}, లోపలికి రండి.', again: 'మళ్లీ పిలుస్తున్నాం.', ready: 'తర్వాత టోకెన్ {token}, {name}. సిద్ధంగా ఉండండి.' } };
+/** Fills a sentence. What is empty, for example the name when names are off, leaves no strange comma behind. */
+export const fill = (text, v) => text.replace(/\{(\w+)\}/g, (_, k) => v[k] || '').replace(/\s+/g, ' ').replace(/ ([,.!?])/g, '$1').replace(/,+([,.!?])/g, '$1').replace(/^[\s,.]+/, '').trim();
+const blanks = (p, r) => ({ token: `${p.letter} ${p.number}`.trim(), name: p.say, room: r.room, doctor: r.say });
+export function sentences(tv, r, again) {
+  const w = { ...(WORDS[tv.lang] || WORDS.en), ...tv.words }, first = fill(r.room ? w.call : w.noroom, blanks(r.current, r));
+  return { text: again ? `${w.again} ${first}` : first, then: !again && tv.ready && r.next[0] ? fill(w.ready, blanks(r.next[0], r)) : '' };
+}
 
 let audio;
 export function wake() { audio ||= new AudioContext(); audio.resume?.(); voices(); }
@@ -33,13 +43,15 @@ const once = (text, v, speed) => new Promise((done) => {
   t = setTimeout(() => end(false), 5000); synth().resume(); synth().speak(u);
 });
 /** Says it and gives back the name of the voice, or null when this device could not say it. A broken voice is skipped. */
-export async function speak(text, l = 'en', speed = 'normal') {
-  for (const v of ranked(await voices(), l).slice(0, 3)) if (await once(text, v, speed)) return v.name;
+export async function speak(text, l = 'en', speed = 'normal', online = navigator.onLine) {
+  const all = ranked(await voices(), l, online), here = all.find((v) => v.localService); // one voice of this computer is always tried
+  for (const v of new Set([...all.slice(0, 2), here].filter(Boolean))) if (await once(text, v, speed)) return v.name;
   return null;
 }
-/** The whole call: two notes, then the sentence as often as the clinic wants. */
-export async function call(text, { lang = 'en', times = 2, speed = 'normal', voice = true } = {}) {
+/** The whole call: two notes, the sentence as often as the clinic wants, then who is next. */
+export async function call(text, { lang = 'en', times = 2, speed = 'normal', voice = true, then = '', online = navigator.onLine } = {}) {
   await chime(); let by = null;
-  for (let i = 0; voice && i < times; i += 1) { if (i) await new Promise((r) => setTimeout(r, 600)); by = await speak(text, lang, speed); if (!by) break; }
+  for (let i = 0; voice && i < times; i += 1) { if (i) await new Promise((r) => setTimeout(r, 600)); by = await speak(text, lang, speed, online); if (!by) break; }
+  if (by && then) { await new Promise((r) => setTimeout(r, 900)); await speak(then, lang, speed, online); }
   return by;
 }

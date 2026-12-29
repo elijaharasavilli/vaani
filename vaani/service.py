@@ -292,7 +292,7 @@ def where(s: Db, clinic: Clinic, v: Visit) -> dict:
     d = s.get_one(Person, v.doctor_id)
     x, running = session_now(clinic, d, now)
     here = v.day == now.date() and x is not None and x.id == v.session
-    out = {"token": token(d, v.number), "state": v.state, "running": False, "before": 0, "inside": None, "time": say_time(v.come_at)}
+    out = {"token": token(d, v.number), "state": v.state, "running": False, "before": 0, "inside": None, "time": say_time(v.come_at), "back": None}
     if not here or v.state not in ("booked", "waiting"):
         return out
     todays = visits(s, d, v.day, v.session)
@@ -302,11 +302,23 @@ def where(s: Db, clinic: Clinic, v: Visit) -> dict:
     else:                               # not here yet: everybody who is here and before, and people who still come before
         before = len([w for w in ahead if w.number < v.number or w.lane == line.LATE]) + \
             len([w for w in todays if w.state == "booked" and w.number < v.number and w.come_at >= now])
-    left = max(0.0, per - (now - cur.called_at).total_seconds() / 60) if cur else 0.0
+    row = s.get(Counter, (d.id, v.day, v.session))
+    left = minutes_left(cur, per, row, now)
     out |= {"running": running and bool(cur or ahead), "before": before, "inside": token(d, cur.number) if cur else None}
+    out["back"] = back_words(row, now) if not cur else None
     if out["running"]:
         out["time"] = say_time(now + timedelta(minutes=left + before * per))
     return out
+
+
+def back_words(row: Counter | None, now: datetime) -> str | None:
+    """When the doctor comes back from a break. Rounded up to 5 minutes, "soon" when that time is over."""
+    if row is None or row.back_at is None:
+        return None
+    if row.back_at <= now:
+        return "soon"
+    t = row.back_at + timedelta(minutes=-row.back_at.minute % 5)
+    return say_time(t)
 
 
 # ---------------------------------------------------------------- at the counter
@@ -319,10 +331,29 @@ def arrive(s: Db, clinic: Clinic, v: Visit) -> None:
         raise Problem("This token is already used", 409, "used")
     if v.day != now.date():
         raise Problem(f"This token is for {say_day(v.day)}", 409, "day")
-    called = s.scalar(select(func.max(Visit.number)).where(
-        Visit.doctor_id == v.doctor_id, Visit.day == v.day, Visit.session == v.session, Visit.called_at.is_not(None), Visit.number <= SPARE))
-    v.lane = line.LATE if called and v.number < called else line.ONTIME
+    todays = visits(s, s.get_one(Person, v.doctor_id), v.day, v.session)
+    v.lane = line.LATE if v.misses or v.number < passed(todays) else line.ONTIME
+    v.due = calls(todays) + conf(clinic).queue.late_after if v.lane == line.LATE else 0
     v.state, v.arrived_at = "waiting", now
+
+
+def passed(all_visits: list[Visit]) -> int:
+    """The highest token that was called. Somebody who was called and not there still counts."""
+    return max((v.number for v in all_visits if (v.called_at or v.misses) and v.number <= SPARE), default=0)
+
+
+def calls(all_visits: list[Visit]) -> int:
+    return sum(v.calls for v in all_visits)
+
+
+def go_in(v: Visit, at: datetime) -> None:
+    v.state, v.called_at, v.out_at = "inside", at, None
+    v.calls, v.due = v.calls + 1, 0
+
+
+def step_back(v: Visit) -> None:
+    """The call did not count: the patient waits again at the same place."""
+    v.state, v.called_at, v.calls, v.due = "waiting", None, max(0, v.calls - 1), 0
 
 
 def spare_walkin(s: Db, clinic: Clinic, doctor: int, session: str, number: int, code: str, name: str, phone: str, age: int | None,
@@ -354,26 +385,34 @@ def spare_walkin(s: Db, clinic: Clinic, doctor: int, session: str, number: int, 
     return v, True
 
 
-def replay(s: Db, clinic: Clinic, doctor: Person, steps: list[tuple[int | None, int | None, datetime]]) -> int:
-    """Next, pressed without internet. A step that no longer fits is left out, never guessed."""
+def replay(s: Db, clinic: Clinic, doctor: Person, steps: list[tuple[int | None, int | None, datetime, bool]]) -> int:
+    """Next, pressed without internet: who left, who went in, when, and True when the one who left was not there.
+
+    The doctor and the counter may both have pressed for the same patients. A step that no longer fits is
+    left out, never guessed, so everybody is called once and nobody is lost.
+    """
     now, done = now_at(clinic), 0
     x, _ = session_now(clinic, doctor, now)
     if x is None:
         return 0
-    counter_row(s, doctor, now.date(), x.id)
-    if s.get_bind().dialect.name == "postgresql":
-        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == now.date(), Counter.session == x.id).with_for_update())
+    row = lock_line(s, doctor, now.date(), x.id)
     todays = visits(s, doctor, now.date(), x.id)
     find = {v.id: v for v in todays}
-    for gone, into, at in sorted(steps, key=lambda t: t[2]):
+    for gone, into, at, missing in sorted(steps, key=lambda t: t[2]):
         at = min(at, now)
         cur, nxt = inside(todays), find.get(into)
+        if cur and at < cur.called_at - timedelta(seconds=2):
+            continue                    # older than what is already saved, for example when the same steps arrive twice
         if cur and cur.id == gone:
-            cur.state, cur.out_at = "counter", max(at, cur.called_at)
+            if missing:
+                put_off(clinic, cur, todays, at)
+            else:
+                cur.state, cur.out_at = "counter", max(at, cur.called_at)
             done += 1
             cur = None
-        if nxt and cur is None and nxt.state == "waiting":
-            nxt.state, nxt.called_at, nxt.out_at = "inside", max(at, nxt.arrived_at), None
+        if nxt and cur is None and nxt.state == "waiting" and at >= nxt.arrived_at - timedelta(seconds=2):
+            go_in(nxt, max(at, nxt.arrived_at))
+            row.came_at, row.back_at = row.came_at or at, None
     s.flush()
     come_now(s, clinic, doctor, todays, now)
     return done
@@ -382,7 +421,7 @@ def replay(s: Db, clinic: Clinic, doctor: Person, steps: list[tuple[int | None, 
 def undo_arrive(v: Visit) -> None:
     if v.state != "waiting" or v.called_at:
         raise Problem("The doctor has already seen this patient", 409)
-    v.state, v.arrived_at, v.lane, v.urgent = "booked", None, line.ONTIME, False
+    v.state, v.arrived_at, v.lane, v.urgent, v.due = "booked", None, line.ONTIME, False, 0
 
 
 def fee_for(s: Db, v: Visit) -> int:
@@ -420,8 +459,8 @@ def the_line(s: Db, clinic: Clinic, doctor: Person, all_visits: list[Visit]) -> 
     # someone who came back from a test waits again, so their old call does not count as the last turn
     seen = [v for v in all_visits if v.called_at and not v.urgent and v.state != "waiting"]
     last = max(seen, key=lambda v: v.called_at).lane if seen else line.ONTIME
-    wait = {v.id: v for v in all_visits if v.state == "waiting"}
-    ids = line.order([line.Waiting(v.id, v.number, v.arrived_at.timestamp(), v.lane, v.urgent) for v in wait.values()],
+    wait, total = {v.id: v for v in all_visits if v.state == "waiting"}, calls(all_visits)
+    ids = line.order([line.Waiting(v.id, v.number, v.arrived_at.timestamp(), v.lane, v.urgent, max(0, v.due - total)) for v in wait.values()],
                      last, conf(clinic).queue.late_rule)
     return [wait[w.id] for w in ids]
 
@@ -437,40 +476,135 @@ def inside(all_visits: list[Visit]) -> Visit | None:
     return next((v for v in all_visits if v.state == "inside"), None)
 
 
+def minutes_left(cur: Visit | None, per: float, row: Counter | None, now: datetime) -> float:
+    """How long until the next patient can go in: the one who is inside, or the doctor's break."""
+    left = max(0.0, per - (now - cur.called_at).total_seconds() / 60) if cur else 0.0
+    return max(left, (row.back_at - now).total_seconds() / 60) if row and row.back_at and not cur else left
+
+
+def lock_line(s: Db, doctor: Person, day: date, session: str) -> Counter:
+    """Nobody else can change this line until we are finished (Postgres. SQLite locks by itself)."""
+    row = counter_row(s, doctor, day, session)
+    if s.get_bind().dialect.name == "postgresql":
+        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == day, Counter.session == session).with_for_update())
+        s.refresh(row)
+    return row
+
+
+def room_now(s: Db, clinic: Clinic, doctor: Person) -> tuple[datetime, Counter, list[Visit]]:
+    now = now_at(clinic)
+    x, _ = session_now(clinic, doctor, now)
+    if x is None:
+        raise Problem("There is no session today", 409)
+    if on_leave(s, doctor, now.date()):
+        raise Problem("The doctor is on leave today", 409)
+    row = lock_line(s, doctor, now.date(), x.id)
+    return now, row, visits(s, doctor, now.date(), x.id)
+
+
 def call_next(s: Db, clinic: Clinic, doctor: Person, expect: int | None) -> Visit | None:
     """Current patient goes to the counter, the next one comes in.
 
     `expect` is the visit the doctor sees on the screen. A second press of the same button finds
     another patient inside and does nothing, so nobody is skipped by a double press.
     """
-    now = now_at(clinic)
-    x, _ = session_now(clinic, doctor, now)
-    if x is None:
-        raise Problem("There is no session today", 409)
-    counter_row(s, doctor, now.date(), x.id)
-    if s.get_bind().dialect.name == "postgresql":
-        s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == now.date(),
-                                        Counter.session == x.id).with_for_update())
-    todays = visits(s, doctor, now.date(), x.id)
+    now, row, todays = room_now(s, clinic, doctor)
     cur = inside(todays)
     if (cur.id if cur else None) != expect:
         return cur
     if cur:
         cur.state, cur.out_at = "counter", now
-    ahead = the_line(s, clinic, doctor, todays)
-    if ahead:
-        n = ahead[0]
-        n.state, n.called_at, n.out_at = "inside", now, None
+    return first_goes_in(s, clinic, doctor, now, row, todays)
+
+
+def first_goes_in(s: Db, clinic: Clinic, doctor: Person, now: datetime, row: Counter, todays: list[Visit], but: int | None = None) -> Visit | None:
+    n = next((v for v in the_line(s, clinic, doctor, todays) if v.id != but), None)
+    row.came_at, row.back_at = row.came_at or now, None
+    if n:
+        go_in(n, now)
         s.flush()
         come_now(s, clinic, doctor, todays, now)
-        return n
-    return None
+    return n
+
+
+def doctor_came(s: Db, clinic: Clinic, doctor: Person) -> Visit | None:
+    """The counter says that the doctor is here. The first one of those who are here goes in."""
+    now, row, todays = room_now(s, clinic, doctor)
+    cur = inside(todays)
+    if cur or row.came_at:
+        row.came_at = row.came_at or now
+        return cur
+    return first_goes_in(s, clinic, doctor, now, row, todays)
+
+
+def doctor_came_undo(s: Db, clinic: Clinic, doctor: Person) -> None:
+    _, row, todays = room_now(s, clinic, doctor)
+    if calls(todays) > 1 or any(v.out_at for v in todays):
+        raise Problem("The doctor has already seen a patient", 409)
+    cur = inside(todays)
+    if cur:
+        step_back(cur)
+    row.came_at = None
+
+
+def call_again(s: Db, clinic: Clinic, doctor: Person) -> Visit:
+    _, row, todays = room_now(s, clinic, doctor)
+    cur = inside(todays)
+    if cur is None:
+        raise Problem("Nobody is inside", 409)
+    row.again += 1
+    return cur
+
+
+def put_off(clinic: Clinic, v: Visit, todays: list[Visit], now: datetime) -> None:
+    """Called, but not there. The first time the patient is called again after the others, the second time the counter waits."""
+    step_back(v)
+    v.misses, v.lane, v.urgent = v.misses + 1, line.LATE, False
+    if v.misses > 1:
+        v.state, v.arrived_at = "booked", None
+    else:
+        v.arrived_at, v.due = now, calls(todays) + 1 + max(1, conf(clinic).queue.late_after)     # 1: somebody goes in now
+
+
+def not_here(s: Db, clinic: Clinic, doctor: Person, expect: int) -> tuple[Visit, Visit | None]:
+    """The patient who was called is not there. The next one goes in at once."""
+    now, row, todays = room_now(s, clinic, doctor)
+    cur = inside(todays)
+    if cur is None or cur.id != expect:
+        raise Problem("This patient is not inside", 409)
+    put_off(clinic, cur, todays, now)
+    return cur, first_goes_in(s, clinic, doctor, now, row, todays, but=cur.id)
+
+
+def not_here_undo(s: Db, clinic: Clinic, doctor: Person, visit: int) -> Visit:
+    now, _, todays = room_now(s, clinic, doctor)
+    v, cur = next((x for x in todays if x.id == visit), None), inside(todays)
+    if v is None or not v.misses or v.state not in ("waiting", "booked"):
+        raise Problem("This can no longer be changed", 409)
+    if cur:
+        step_back(cur)
+    v.misses, v.arrived_at = v.misses - 1, v.arrived_at or now
+    if not v.misses and v.number >= passed(todays):
+        v.lane = line.ONTIME            # was not late before the wrong tap
+    go_in(v, now)
+    return v
+
+
+def take_break(s: Db, clinic: Clinic, doctor: Person, mins: int) -> datetime | None:
+    """0 means: the doctor is back. The patient who is inside is finished first."""
+    now, row, todays = room_now(s, clinic, doctor)
+    cur = inside(todays)
+    if mins and cur:
+        cur.state, cur.out_at = "counter", now
+    row.back_at = now + timedelta(minutes=mins) if mins else None
+    row.came_at = row.came_at or now
+    return row.back_at
 
 
 def come_now(s: Db, clinic: Clinic, doctor: Person, todays: list[Visit], now: datetime) -> None:
     n = conf(clinic).queue.come_now_before
     ahead = [v.id for v in the_line(s, clinic, doctor, todays)]
-    top = max((v.number for v in todays if v.called_at and v.number <= SPARE), default=0)
+    top = passed(todays)
     away = [v for v in todays if v.state == "booked" and v.number > top]
     for i, v in enumerate(away):
         before = len([w for w in todays if w.id in ahead and (w.number < v.number or w.lane == line.LATE)]) + i
@@ -492,8 +626,9 @@ def bring_back(s: Db, clinic: Clinic, doctor: Person) -> Visit:
         raise Problem("The last patient has already gone home", 409)
     cur = inside(todays)
     if cur:
-        cur.state, cur.called_at = "waiting", None
+        step_back(cur)
     last.state, last.out_at = "inside", None
+    counter_row(s, doctor, now.date(), x.id).back_at = None
     return last
 
 
@@ -506,7 +641,7 @@ def send_for_test(s: Db, clinic: Clinic, doctor: Person, v: Visit) -> None:
 def back_from_test(clinic: Clinic, v: Visit) -> None:
     if v.state != "test":
         raise Problem("This patient was not sent for a test", 409)
-    v.state, v.arrived_at, v.lane = "waiting", now_at(clinic), line.LATE
+    v.state, v.arrived_at, v.lane, v.due = "waiting", now_at(clinic), line.LATE, 0     # was here all the time, so goes next
 
 
 def running_late(s: Db, clinic: Clinic, doctor: Person, mins: int) -> int:

@@ -68,8 +68,8 @@ export function useLive(url, { every = 30, onData } = {}) {
     es.onmessage = () => load();
     es.onopen = () => { if (last.current) load(); };
     const t = setInterval(() => load(), every * 1000), wake = () => !document.hidden && load();
-    document.addEventListener('visibilitychange', wake); addEventListener('online', wake);
-    return () => { es.close(); clearInterval(t); document.removeEventListener('visibilitychange', wake); removeEventListener('online', wake); };
+    document.addEventListener('visibilitychange', wake); addEventListener('online', wake); addEventListener('offline', wake);
+    return () => { es.close(); clearInterval(t); document.removeEventListener('visibilitychange', wake); removeEventListener('online', wake); removeEventListener('offline', wake); };
   }, [url]);
   return { data, problem, load, setData };
 }

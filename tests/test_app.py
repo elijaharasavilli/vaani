@@ -52,9 +52,14 @@ def test_a_whole_session(clinic, screens):
     assert a.post("/api/doctor/next", {"expect": v[0]})["token"] == "A2"
     at("07:22")
     assert a.post("/api/doctor/next", {"expect": v[1]})["token"] == "A4"
-    desk.post(f"/api/visit/{v[2]}/arrive")                  # token 3 comes late: goes next
+    desk.post(f"/api/visit/{v[2]}/arrive")                  # token 3 comes late: one more person goes first
     page = a.get("/api/doctor")
-    assert [x["token"] for x in page["next"]] == ["A3", "A5"] and page["next"][0]["lane"] == "late"
+    assert [x["token"] for x in page["next"]] == ["A5", "A3"] and page["next"][1]["lane"] == "late"
+    change(clinic, lambda c: setattr(c.queue, "late_after", 0))
+    desk.post(f"/api/visit/{v[2]}/arrive/undo")
+    desk.post(f"/api/visit/{v[2]}/arrive")                  # this clinic wants late people to go in at once
+    page = a.get("/api/doctor")
+    assert [x["token"] for x in page["next"]] == ["A3", "A5"]
     at("07:28")
     assert a.post("/api/doctor/next", {"expect": v[3]})["token"] == "A3"
     assert a.post("/api/doctor/bring-back")["token"] == "A4"                  # wrong tap
