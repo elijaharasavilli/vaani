@@ -24,7 +24,7 @@ def screen(w: Me):
     """Only tokens, and names if the clinic wants them. Any signed in screen of the clinic may show it."""
     c, day = service.conf(w.clinic), w.now.date()
     names = c.features.say_names
-    out = {"clinic": w.clinic.name, "names": w.clinic.names or {}, "now": w.now.isoformat(), "say_names": names, "tv": c.tv.model_dump(), "rooms": []}
+    out = {"clinic": w.clinic.name, "names": c.names(w.clinic.names), "now": w.now.isoformat(), "say_names": names, "tv": c.tv.model_dump(), "rooms": []}
 
     def show(v: Visit, d: Person) -> dict:
         return {"id": v.id, "token": service.token(d, v.number), "number": v.number, "letter": d.letter,

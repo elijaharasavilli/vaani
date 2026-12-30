@@ -22,7 +22,7 @@ New here? Read [START-HERE.md](START-HERE.md).
 | `vaani/vault.py`, `backup.py`, `upgrade.py` | Locked photos, backups, and bringing old data up to date |
 | `vaani/whatsapp.py` | WhatsApp Cloud API, only in live mode |
 | `vaani/static/` | The screens. Preact and htm, no build step |
-| `tools/words.txt` | Tamil and Telugu words. After a change: `python tools/build_words.py` |
+| `tools/words.txt` | Tamil and Telugu words. A clinic is English only until it switches them on (`langs` in `settings.py`). After a change: `python tools/build_words.py` |
 
 ## Tests
 
@@ -72,6 +72,6 @@ Set `VAANI_MESSAGE_MODE=live`, `VAANI_WA_TOKEN`, `VAANI_WA_SECRET`, `VAANI_WA_VE
 - Real phone calls. The conversation works, a phone company and an Indian voice are not connected.
 - WhatsApp was tested only against a stand in server, never the real one. Meta may refuse a template whose body is only one variable, so the template texts, and the few lines in `whatsapp.py` that fill them, have to be finished together with the real account. Voice notes are not understood.
 - The Docker files were not run yet.
-- The set up pages of the owner are in English only. The Tamil and Telugu words need a native reader.
+- The set up pages of the owner and the home page are in English only (`SHOW` in `home.js` brings the home page languages back). The Tamil and Telugu words need a native reader.
 
 Preact, htm, jsQR (Apache 2.0), Lucide icons (ISC), Instrument Sans and Noto Sans (OFL) are included.

@@ -4,11 +4,15 @@ const W = {
   te: { nav1: 'ఎలా పనిచేస్తుంది', nav2: 'డాక్టర్ కోసం', signin: 'సైన్ ఇన్', h1: 'ఒక్క చీటీతో మీ మొత్తం క్లినిక్.', lead: 'WhatsApp, కాల్ లేదా తలుపు దగ్గర పోస్టర్‌తో బుకింగ్. లోపలికి రాగానే చీటీ ప్రింట్ అవుతుంది. డాక్టర్ పెన్నుతో రాస్తారు, తర్వాతిసారి పాత చీటీలన్నీ దొరుకుతాయి.', rushb: 'అందరూ ఒకేసారి బుక్ చేయడం చూడండి', how: 'ఒక రోజు ఎలా సాగుతుంది', rh: 'బుకింగ్ మొదలైంది. అందరూ ఒకే క్షణంలో.', rp: 'ప్రతి కాల్‌కు సమాధానం, ప్రతి మెసేజ్ చదువుతుంది, అన్నీ ఒకే వరుస. ముందు వచ్చినవారికి ముందు టోకెన్.', go: 'బుకింగ్ మొదలుపెట్టండి', d1: 'రిసెప్షన్‌లో అందరూ కనిపిస్తారు.', d2: 'ఎవరు బుక్ చేశారు, ఎవరు వచ్చారు, ఎవరు ఆలస్యం, ఎవరు డాక్టర్ దగ్గర, ఎవరికి మందులు కావాలి. మీ దగ్గరున్న ల్యాప్‌టాప్‌లోనే.', s0: 'ఒక విజిట్, నాలుగు చిన్న దశలు.', s1: 'పేషెంట్ బుక్ చేస్తారు', s1p: 'WhatsApp మెసేజ్, మామూలు కాల్, లేదా పోస్టర్ QR. తమిళం, తెలుగు, ఇంగ్లీష్.', s1c: 'QR ను కౌంటర్‌లో చూపండి', s2: 'QR చూపగానే చీటీ ప్రింట్', s2p: 'పేరు, వయసు, టోకెన్ దానిపైనే ఉంటాయి.', s3: 'డాక్టర్ ఎప్పటిలాగే రాస్తారు', s3p: 'అదే పెన్ను, అదే చీటీ. టైపింగ్ లేదు.', s4: 'మందులు, తర్వాత ఇంటికి', s4p: 'కౌంటర్‌లో చీటీకి ఒక ఫోటో. తర్వాతి విజిట్‌కు ముందు WhatsApp గుర్తు చేస్తుంది.', o1: 'పేషెంట్ కూర్చోగానే డాక్టర్‌కు అన్నీ తెలుసు.', o2: 'డాక్టర్ చేతిరాతలో పాత చీటీలన్నీ, ఎరుపులో అలర్జీ, పేషెంట్ గుర్తించిన శరీర పటం.', o3: 'ఇంట్లో పాత చీటీలు ఉన్నాయా? కౌంటర్‌లో ఒకసారి స్కాన్ చేస్తే చాలు.', o4: 'ప్రతి డాక్టర్‌కు PIN ఉన్న సొంత పేజీ. మరెవరూ తెరవలేరు.', l1: 'ఆలస్యమా? వాదన అవసరం లేదు.', l2: 'టోకెన్ 6 లోపల ఉన్నప్పుడు 5 వస్తే, 7 తర్వాత 5 వెళ్తారు. చాలామంది ఆలస్యమైతే, వేచి ఉన్నవారితో వంతులవారీగా వెళ్తారు.', in: 'లోపల', late: 'ఆలస్యం', a1: 'ముందు మీ క్లినిక్‌లో వాడి చూడండి.', a2: 'మీ సమయాలు, మీ ఫీజు, మీ పేపర్, మీ మాటలు. అన్నీ మీరే మార్చుకోవచ్చు. నమ్మకం కుదిరే వరకు మీ రిజిస్టర్ కూడా ఉంచండి.', signin2: 'మీ క్లినిక్‌లో సైన్ ఇన్ చేయండి', foot: 'వాణి, చెన్నైలో ఎలైజా అరసవిల్లి తయారు చేశారు. మలర్ క్లినిక్, పేషెంట్లు కల్పితం.', lang: 'భాష' } };
 const SAID = { en: '50 people. 50 different tokens. A sample to show the idea.', ta: '50 பேர். 50 வெவ்வேறு டோக்கன்கள். இது ஒரு மாதிரி.', te: '50 మంది. 50 వేర్వేరు టోకెన్లు. ఇది ఒక నమూనా.' };
 const all = [...document.querySelectorAll('[data-t]')], EN = new Map(all.map((e) => [e, e.textContent]));
+// Add 'ta' and 'te' here to show the language choice again. For now the home page is only in English.
+const SHOW = ['en'], pickl = document.getElementById('lang');
 let lang = 'en';
 const set = (l) => { lang = l; document.documentElement.lang = l; all.forEach((e) => { e.textContent = (W[l] && W[l][e.dataset.t]) || EN.get(e); }); document.getElementById('lang').value = l; try { localStorage.setItem('vaani.home', l); } catch { /* off */ } };
 document.getElementById('lang').addEventListener('change', (e) => set(e.target.value));
 let kept = null; try { kept = localStorage.getItem('vaani.home'); } catch { /* off */ }
-if (kept && kept !== 'en') set(kept);
+if (kept && kept !== 'en' && SHOW.includes(kept)) set(kept);
+pickl.querySelectorAll('option').forEach((o) => { if (!SHOW.includes(o.value)) o.remove(); });
+pickl.closest('label').hidden = SHOW.length < 2;
 
 const C = [['#0F5A48', '#fff'], ['#8DB4EE', '#12305F'], ['#7FC1A9', '#0A3A2D']], box = document.getElementById('dots');
 const rush = () => {

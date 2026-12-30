@@ -1,5 +1,5 @@
 // The waiting room screen, and the check in stand at the door.
-import { html, useState, useEffect, useRef, T, Icon, Logo, useLive, post, setLang, nameOf, clinicTime } from './core.js';
+import { html, useState, useEffect, useRef, T, Icon, Logo, useLive, post, setLang, nameOf, clinicTime, uses } from './core.js';
 import { Camera, useScanner } from './scan.js';
 import { sentences, call, wake, voices, ranked } from './say.js';
 
@@ -54,6 +54,9 @@ export function Tv({ me }) {
     ${!on && html`<button type="button" onClick=${start} style="position:fixed;left:50%;bottom:4vmin;transform:translateX(-50%);border:0;border-radius:16px;background:#0F5A48;color:#fff;font:600 20px/1.3 'Instrument Sans',sans-serif;padding:18px 28px;cursor:pointer;box-shadow:0 18px 40px -14px rgba(10,30,24,.7)">Start the screen with sound</button>`}</div>`;
 }
 
+const HERE = { ta: 'உங்கள் வருகை பதிவானது.', te: 'మీ రాక నమోదైంది.' }, SHOW = { ta: 'உங்கள் QR-ஐ இங்கே காட்டுங்கள்.', te: 'మీ QR ఇక్కడ చూపండి.' };
+const also = (x) => ['ta', 'te'].filter(uses).map((l) => x[l]).join(' ');
+
 export function Door({ me }) {
   const [msg, setMsg] = useState(null), [token, setToken] = useState(''), [last4, setLast4] = useState(''), t = useRef();
   setLang('en');
@@ -64,7 +67,7 @@ export function Door({ me }) {
   };
   useScanner((c) => go({ code: c }));
   return html`<div class="si" style="background:#DCEBE4;display:block;min-height:100dvh"><div style="max-width:620px;margin:0 auto;padding:28px 18px;display:flex;flex-direction:column;gap:18px;font-size:19px"><div class="row"><${Logo}/><b style="font-weight:600;font-size:22px">${nameOf(me.clinic)}</b></div>
-    ${msg ? html`<section class="card" role="status" style=${`padding:44px 24px;text-align:center;border-radius:24px;${msg.ok ? 'background:#0F5A48;color:#fff' : ''}`}>${msg.token ? html`<p style="font-size:84px;line-height:1;font-weight:700">${msg.token}</p><p style="font-size:24px;margin-top:14px">You are checked in. ${msg.before} before you.</p><p style="font-size:20px;margin-top:6px">உங்கள் வருகை பதிவானது. மீ రాక నమోదైంది.</p><p style="margin-top:14px">Take your slip at the counter.</p>` : html`<p style="font-size:24px;font-weight:600">${msg.text}</p>`}</section>`
-    : html`<section class="card" style="padding:20px;border-radius:24px"><h1 style="font-size:28px">Show your QR here</h1><p class="mut" style="margin:4px 0 14px">உங்கள் QR-ஐ இங்கே காட்டுங்கள். మీ QR ఇక్కడ చూపండి.</p><${Camera} found=${(c) => go({ code: c })} back=${false}/></section>
+    ${msg ? html`<section class="card" role="status" style=${`padding:44px 24px;text-align:center;border-radius:24px;${msg.ok ? 'background:#0F5A48;color:#fff' : ''}`}>${msg.token ? html`<p style="font-size:84px;line-height:1;font-weight:700">${msg.token}</p><p style="font-size:24px;margin-top:14px">You are checked in. ${msg.before} before you.</p>${also(HERE) && html`<p style="font-size:20px;margin-top:6px">${also(HERE)}</p>`}<p style="margin-top:14px">Take your slip at the counter.</p>` : html`<p style="font-size:24px;font-weight:600">${msg.text}</p>`}</section>`
+    : html`<section class="card" style="padding:20px;border-radius:24px"><h1 style="font-size:28px">Show your QR here</h1><p class="mut" style="margin:4px 0 14px">${also(SHOW) || 'It is in your WhatsApp message.'}</p><${Camera} found=${(c) => go({ code: c })} back=${false}/></section>
       <form class="card" style="padding:20px;border-radius:24px;display:grid;grid-template-columns:1fr 1fr;gap:12px" onSubmit=${(e) => { e.preventDefault(); go({ token, last4 }); }}><p style="grid-column:1/-1;font-weight:600">No QR? Type your token and the last 4 numbers of your phone.</p><input class="in" aria-label="Token" placeholder="A12" autocomplete="off" value=${token} onInput=${(e) => setToken(e.target.value)}/><input class="in" aria-label="Last 4 numbers of your phone" placeholder="1234" inputmode="numeric" maxlength="4" autocomplete="off" value=${last4} onInput=${(e) => setLast4(e.target.value)}/><button class="btn" style="grid-column:1/-1;min-height:60px;font-size:20px">I am here</button></form>`}</div></div>`;
 }

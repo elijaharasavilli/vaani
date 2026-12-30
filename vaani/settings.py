@@ -172,6 +172,7 @@ class SlipDesign(Base):
 
 class ClinicSettings(Base):
     timezone: str = "Asia/Kolkata"
+    langs: list[Lang] = ["en"]           # what patients may read. English always, Tamil and Telugu when the clinic switches them on
     sessions: list[Session] = []
     changes: list[DayChange] = []
     booking: Booking = Field(default_factory=Booking)
@@ -192,6 +193,19 @@ class ClinicSettings(Base):
         except Exception as e:
             raise ValueError("Unknown time zone") from e
         return v
+
+    @field_validator("langs")
+    @classmethod
+    def english_first(cls, v):
+        return ["en", *(x for x in ("ta", "te") if x in v)]
+
+    def lang(self, want: str | None) -> str:
+        """The language somebody asked for, if this clinic uses it. Else English."""
+        return want if want in self.langs else "en"
+
+    def names(self, names: dict | None) -> dict:
+        """Names in other letters, only for the languages this clinic uses."""
+        return {k: v for k, v in (names or {}).items() if v and k in self.langs}
 
     @field_validator("sessions")
     @classmethod

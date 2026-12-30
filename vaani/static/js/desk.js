@@ -1,5 +1,5 @@
 // The front desk and medical counter.
-import { html, useState, useEffect, useRef, T, Icon, Seg, Shell, Modal, Field, Loading, LangAndSize, ChangePin, api, get, post, useLive, toast, oops, sure, rupees, nameOf, phoneShort, smaller, clock12, clinicTime, setClock } from './core.js';
+import { html, useState, useEffect, useRef, T, Icon, Seg, Shell, Modal, Field, Loading, LangAndSize, ChangePin, api, get, post, useLive, toast, oops, sure, rupees, nameOf, langRows, phoneShort, smaller, clock12, clinicTime, setClock } from './core.js';
 import { Paper, printSlips } from './slip.js';
 import { ScanBox, useScanner } from './scan.js';
 import { Report } from './report.js';
@@ -297,12 +297,12 @@ function Collect({ v, data, act, setModal, cam }) {
 function PatientFields({ f, set }) {
   const on = (k) => (e) => set({ ...f, [k]: e.target.value });
   return html`<div class="fgrid"><${Field} label=${T('Name')}><input class="in" value=${f.name} onInput=${on('name')} required maxlength="80" autocomplete="off"/><//><${Field} label=${T('Phone')}><input class="in" type="tel" value=${f.phone} onInput=${on('phone')} autocomplete="off"/><//><${Field} label=${T('Age')}><input class="in" inputmode="numeric" value=${f.age} onInput=${(e) => set({ ...f, age: e.target.value.replace(/\D/g, '').slice(0, 3) })}/><//></div>
-    <div class="fgrid"><div><p class="mut sm" style="margin-bottom:5px">${T('Sex')}</p><${Seg} small value=${f.sex} pick=${(v) => set({ ...f, sex: v })} rows=${[['M', T('Male')], ['F', T('Female')], ['O', T('Other')]]}/></div><div><p class="mut sm" style="margin-bottom:5px">${T('Patient’s language')}</p><${Seg} small value=${f.lang} pick=${(v) => set({ ...f, lang: v })} rows=${[['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['en', 'English']]}/></div></div>`;
+    <div class="fgrid"><div><p class="mut sm" style="margin-bottom:5px">${T('Sex')}</p><${Seg} small value=${f.sex} pick=${(v) => set({ ...f, sex: v })} rows=${[['M', T('Male')], ['F', T('Female')], ['O', T('Other')]]}/></div>${langRows().length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Patient’s language')}</p><${Seg} small value=${f.lang} pick=${(v) => set({ ...f, lang: v })} rows=${langRows()}/></div>`}</div>`;
 }
 
 function WalkIn({ data, close, done, offline, walkOffline }) {
   const open = data.doctors.filter((d) => d.session && !d.leave);
-  const [f, set] = useState({ name: '', phone: '', age: '', sex: '', lang: 'ta' }), [doc, setDoc] = useState(open.length === 1 ? open[0].id : 0), [hits, setHits] = useState([]), [here, setHere] = useState(true), [busy, setBusy] = useState(false);
+  const [f, set] = useState({ name: '', phone: '', age: '', sex: '', lang: 'en' }), [doc, setDoc] = useState(open.length === 1 ? open[0].id : 0), [hits, setHits] = useState([]), [here, setHere] = useState(true), [busy, setBusy] = useState(false);
   const d = open.find((x) => x.id === doc), [ses, setSes] = useState(null), sid = ses && d?.sessions.some((x) => x.id === ses) ? ses : d?.session?.id;
   const q = f.phone.replace(/\D/g, '').length >= 5 ? f.phone : f.name.length >= 3 ? f.name : '';
   useEffect(() => { if (!q || offline) return setHits([]); const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then((r) => setHits(r.rows.slice(0, 4))).catch(() => {}), 250); return () => clearTimeout(t); }, [q]);

@@ -1,5 +1,5 @@
 import { render } from './preact.js';
-import { html, useState, useEffect, get, post, setLang, whenLocked, Loading, T, oops } from './core.js';
+import { html, useState, useEffect, get, post, setLang, setLangs, whenLocked, Loading, T, oops } from './core.js';
 import { ClinicLogin, Who } from './signin.js';
 import { Desk } from './desk.js';
 import { Doctor } from './doctor.js';
@@ -10,10 +10,10 @@ import { TvCode } from './join.js';
 function App() {
   const [me, setMe] = useState(undefined), [typed, setTyped] = useState(false), [problem, setProblem] = useState(null);
   const load = async () => {
-    try { const m = await get('/api/me', { quiet: true }); setLang(m.prefs.lang); setProblem(null); setMe(m); } catch (e) {
+    try { const m = await get('/api/me', { quiet: true }); setLangs(m.langs); setLang(m.prefs.lang); setProblem(null); setMe(m); } catch (e) {
       if (e.code === 401) setMe(null);
       else if (e.kind === 'offline' && ['/app', '/tv'].includes(location.pathname)) { // the counter and its TV window still open without internet
-        try { const m = JSON.parse(localStorage.getItem('vaani.me')); if (m?.person?.role === 'desk' || (m && location.pathname === '/tv')) { setLang(m.prefs.lang); setMe(m); return; } } catch { /* nothing kept */ }
+        try { const m = JSON.parse(localStorage.getItem('vaani.me')); if (m?.person?.role === 'desk' || (m && location.pathname === '/tv')) { setLangs(m.langs); setLang(m.prefs.lang); setMe(m); return; } } catch { /* nothing kept */ }
         setProblem(e);
       } else setProblem(e);
     }

@@ -26,7 +26,7 @@ owner = APIRouter(prefix="/api", dependencies=[Depends(same_site)])
 def full(w: Who, p: Person) -> dict:
     last = w.s.scalar(select(func.max(Log.at)).where(Log.about_id == p.id, Log.what == "pin_in"))
     wrong = w.s.scalar(select(func.count()).where(Log.about_id == p.id, Log.what == "pin_wrong", Log.at > w.now - timedelta(days=7)))
-    out = card(p) | {"degree": p.degree, "reg_no": p.reg_no, "phone": p.phone, "active": p.active, "waiting_start": bool(p.start),
+    out = card(p, service.conf(w.clinic)) | {"names": p.names or {}, "degree": p.degree, "reg_no": p.reg_no, "phone": p.phone, "active": p.active, "waiting_start": bool(p.start),
                      "last": f"{service.say_day(last.date())}, {service.say_time(last)}" if last else None, "wrong": wrong}
     if p.role == "doctor":
         out["settings"] = service.doc_conf(p).model_dump(mode="json")
@@ -258,8 +258,8 @@ def poster(w: Me):
     use_wa = not service.testing() and number and service.conf(w.clinic).booking.whatsapp
     target = f"https://wa.me/{'91' + number if len(number) == 10 else number}?text=BOOK" if use_wa else link
     return {"link": link, "target": target, "qr": segno.make(target, error="m", micro=False).svg_inline(scale=1, border=0, omitsize=True),
-            "whatsapp": bool(use_wa), "name": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area,
-            "doctors": [{"name": d.name, "names": d.names or {}, "treats": d.treats} for d in service.doctors_of(w.s, w.clinic)]}
+            "whatsapp": bool(use_wa), "name": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "langs": service.conf(w.clinic).langs, "area": w.clinic.area,
+            "doctors": [{"name": d.name, "treats": d.treats} for d in service.doctors_of(w.s, w.clinic)]}
 
 
 @owner.get("/setup")
@@ -323,7 +323,7 @@ def try_say(body: Say, w: Me):
     only_testing(w)
     replies = chat.hear(w.s, w.clinic, body.phone, body.text, body.via)
     changed(w)
-    lang = w.s.get(chat.Chat, (w.clinic.id, service.clean_phone(body.phone), body.via)).lang or "en"
+    lang = service.conf(w.clinic).lang(w.s.get(chat.Chat, (w.clinic.id, service.clean_phone(body.phone), body.via)).lang)
     return {"replies": replies, "lang": lang}
 
 

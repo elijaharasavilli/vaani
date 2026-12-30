@@ -9,6 +9,12 @@ export { html, useState, useEffect, useLayoutEffect, useRef, useCallback };
 let lang = 'en';
 export const setLang = (l) => { lang = l; document.documentElement.lang = l; };
 export const getLang = () => lang;
+/** What this clinic uses for its patients. English is always there, the others are switched on in Settings. */
+export const LANGS = [['en', 'English'], ['ta', 'தமிழ்'], ['te', 'తెలుగు']];
+let used = ['en'];
+export const setLangs = (x) => { used = x?.length ? x : ['en']; };
+export const uses = (l) => used.includes(l);
+export const langRows = () => LANGS.filter(([c]) => uses(c));
 /** English text is the key. {x} in the text is filled from the second argument. */
 export function T(text, v) {
   const k = lang === 'ta' ? 0 : lang === 'te' ? 1 : -1;
@@ -135,7 +141,8 @@ export function Shell({ nav, view, go, lock, children, size = 0 }) {
 export const Loading = ({ problem }) => html`<div class="center"><p>${problem ? problem.message : T('Loading')}</p></div>`;
 
 export function LangAndSize({ prefs, save, nolang }) {
-  const L = [['en', 'English', 'Main language'], ['ta', 'தமிழ்', 'Tamil'], ['te', 'తెలుగు', 'Telugu']];
+  const L = [['en', 'English', 'Main language'], ['ta', 'தமிழ்', 'Tamil'], ['te', 'తెలుగు', 'Telugu']].filter(([c]) => uses(c));
+  if (L.length < 2) nolang = true;                 // one language, nothing to choose
   return html`<section class="card">${!nolang && html`<h2>${T('Language')}</h2><p class="mut">${T('For this screen only. Patients always get their own language.')}</p>
     <div role="radiogroup" aria-label=${T('Language')} style="display:flex;flex-wrap:wrap;gap:10px">${L.map(([c, w, s]) => html`<button type="button" class="lang" key=${c} role="radio" lang=${c} aria-checked=${String(prefs.lang === c)} onClick=${() => save({ lang: c })}><b style="font-size:19px;font-weight:600">${w}</b><span class="mut">${T(s)}</span></button>`)}</div>`}
     <h2 style=${nolang ? 'margin:0 0 12px' : 'margin:28px 0 12px'}>${T('Text size')}</h2><${Seg} style="max-width:420px" value=${prefs.text_size} pick=${(v) => save({ text_size: v })} rows=${[[0, T('Normal')], [1, T('Big')], [2, T('Very big')]]}/></section>`;

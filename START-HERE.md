@@ -63,6 +63,23 @@ The demo is made new when it is older than 2 hours, so nothing you type in the d
 
 On your phone (same Wi-Fi), open the address that the window shows after "On a phone".
 
+## Show it to somebody (5 minutes)
+
+Before they come: start the demo, open Chrome as Selvi, open http://localhost:8000/tv in a second window, press **Start the screen with sound**, and check that you hear the voice.
+
+1. **Poster.** Clinic owner > Poster. Let them scan the QR with their own phone (same Wi-Fi as your laptop) and book a token.
+2. **Slip.** Front desk: open their name in "To come", press **Print slip**.
+3. **TV.** Press **Next**. The TV shows the token and says the name.
+4. **Late patient.** Press **Doctor arrived** for Dr. Senthil. B1 is missing, so B2 goes in. Print B1 now and press Next: B3, then B1.
+5. **Doctor.** Incognito window, Dr. A. Kavitha. The old slips are open. The front desk cannot open this page.
+6. **Everybody at once.** Clinic owner > Try it > Rush.
+
+Say this honestly if they ask: WhatsApp and phone calls are in test mode, they are connected when a clinic joins.
+
+## Languages
+
+Everything is in English. When a clinic wants Tamil or Telugu for its patients: Clinic owner > **Settings** > **Features** > **Languages for patients**. Then the poster, the booking page, the messages and the slip get that language too. The TV speaks English for now.
+
 ## Try what is new in 1.2 (10 minutes)
 
 Open Chrome as Selvi (front desk). Open http://localhost:8000/tv in a **second window of the same Chrome** and press **Start the screen with sound**.

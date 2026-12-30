@@ -89,7 +89,7 @@ def cam_list(x_cam: Key = None):
                                                        Visit.state.in_(("counter", "done"))).order_by(Visit.out_at.desc()))
                 if v.patient.consent != "no" and (v.state == "counter" or v.id not in have)]
         rows.sort(key=lambda r: (not r["first"], r["photo"]))
-        return {"clinic": clinic.name, "lang": StaffSettings.model_validate(s.get_one(Person, c.person_id).settings or {}).lang, "rows": rows}
+        return {"clinic": clinic.name, "lang": service.conf(clinic).lang(StaffSettings.model_validate(s.get_one(Person, c.person_id).settings or {}).lang), "rows": rows}
 
 
 @camera.post("/cam/photo")

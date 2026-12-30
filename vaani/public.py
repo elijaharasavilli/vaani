@@ -53,7 +53,7 @@ def clinic_page(code: str):
     with db.work() as s:
         clinic = clinic_by(s, code)
         c, now = service.conf(clinic), service.now_at(clinic)
-        out = {"name": clinic.name, "names": clinic.names or {}, "area": clinic.area, "now": now.isoformat(), "doctors": [],
+        out = {"name": clinic.name, "names": c.names(clinic.names), "langs": c.langs, "area": clinic.area, "now": now.isoformat(), "doctors": [],
                "on": c.booking.online and not c.booking.paused, "show_count": c.booking.show_count, "confirm": c.booking.confirm_online}
         for d in service.doctors_of(s, clinic):
             rows = []
@@ -75,7 +75,7 @@ def clinic_page(code: str):
                                  "start": x.start, "end": x.end, "state": state, "opens": p["opens"].isoformat(),
                                  "booked": p["booked"] if c.booking.show_count else None, "most": p["most"] if c.booking.show_count else None,
                                  "come": service.say_time(p["come_at"])})
-            out["doctors"].append({"id": d.id, "name": d.name, "names": d.names or {}, "treats": d.treats, "sessions": rows})
+            out["doctors"].append({"id": d.id, "name": d.name, "names": c.names(d.names), "treats": d.treats, "sessions": rows})
         return out
 
 
@@ -139,11 +139,11 @@ def ask(code: str, body: Ask, request: Request):
         c, now = service.conf(clinic), service.now_at(clinic)
         if not c.booking.online or c.booking.paused:
             raise Problem("Online booking is closed now. Please ask the clinic", 409, "off")
-        data = body.model_dump(mode="json") | {"phone": service.clean_phone(body.phone)}
+        data = body.model_dump(mode="json") | {"phone": service.clean_phone(body.phone), "lang": c.lang(body.lang)}
         if not 7 <= len(data["phone"]) <= 15:
             raise Problem("This phone number is not complete")
         if c.booking.confirm_online:
-            return send_code(s, clinic, "book", data["phone"], body.lang, data, now)
+            return send_code(s, clinic, "book", data["phone"], data["lang"], data, now)
         return ticket(s, clinic, data)
 
 
@@ -183,8 +183,8 @@ def visit_page(code: str):
             raise Problem("This link is too old", 410)
         x = service.where(s, clinic, v)
         early = v.state == "booked"
-        return x | {"clinic": clinic.name, "names": clinic.names or {}, "area": clinic.area, "phone": clinic.phone, "doctor": d.name,
-                    "doctor_names": d.names or {}, "room": d.room, "name": v.patient.name, "lang": v.patient.lang, "day": service.say_day(v.day),
+        return x | {"clinic": clinic.name, "names": c.names(clinic.names), "langs": c.langs, "area": clinic.area, "phone": clinic.phone, "doctor": d.name,
+                    "doctor_names": c.names(d.names), "room": d.room, "name": v.patient.name, "lang": c.lang(v.patient.lang), "day": service.say_day(v.day),
                     "today": v.day == now.date(), "over": v.day < now.date(), "come": service.say_time(v.come_at), "qr": qr_svg(v.code) if early else None,
                     "form": c.features.first_form and v.state in ("booked", "waiting"), "body_map": c.features.body_map and v.state in ("booked", "waiting"),
                     "form_done": v.form_done, "next_visit": service.say_day(v.next_visit) if v.next_visit and v.state == "done" else None}

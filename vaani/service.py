@@ -134,7 +134,7 @@ def tell(s: Db, clinic: Clinic, v: Visit, kind: str, now: datetime, media: str =
     if not p.phone:
         return
     doctor = s.get_one(Person, v.doctor_id)
-    lang = p.lang
+    lang = conf(clinic).lang(p.lang)
     text = messages.write(
         kind, lang, conf(clinic).texts, clinic=(clinic.names or {}).get(lang) or clinic.name, name=p.name,
         doctor=(doctor.names or {}).get(lang) or doctor.name, token=token(doctor, v.number),

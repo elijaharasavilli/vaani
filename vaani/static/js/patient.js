@@ -15,11 +15,12 @@ const mem = (k, v) => { try { if (v === undefined) return JSON.parse(localStorag
 const [, kind, code] = location.pathname.split('/');
 
 function Page() {
-  const [l, setL] = useState(mem('plang') || (/^ta/.test(navigator.language) ? 'ta' : /^te/.test(navigator.language) ? 'te' : 'en')), [chosen, setChosen] = useState(!!mem('plang'));
+  // English until the clinic's own list of languages is here, then what the patient chose before, or the phone's language
+  const [want, setL] = useState(mem('plang') || navigator.language.slice(0, 2)), [chosen, setChosen] = useState(!!mem('plang')), [can, setCan] = useState(['en']), l = can.includes(want) ? want : 'en';
   lang = l; document.documentElement.lang = l;
   const pick = (x) => { mem('plang', x); setChosen(true); setL(x); };
-  const langs = html`<div class="pl" role="group" aria-label="Language">${[['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['en', 'English']].map(([c, w]) => html`<button type="button" key=${c} lang=${c} aria-pressed=${String(l === c)} onClick=${() => pick(c)}>${w}</button>`)}</div>`;
-  return html`<div class=${'p l-' + l}>${kind === 'b' ? html`<${Book} langs=${langs}/>` : html`<${Token} langs=${langs} first=${(x) => { if (!chosen && x !== l) setL(x); }}/>`}</div>`;
+  const langs = can.length > 1 && html`<div class="pl" role="group" aria-label="Language">${[['ta', 'தமிழ்'], ['te', 'తెలుగు'], ['en', 'English']].filter(([c]) => can.includes(c)).map(([c, w]) => html`<button type="button" key=${c} lang=${c} aria-pressed=${String(l === c)} onClick=${() => pick(c)}>${w}</button>`)}</div>`;
+  return html`<div class=${'p l-' + l}>${kind === 'b' ? html`<${Book} langs=${langs} know=${setCan}/>` : html`<${Token} langs=${langs} know=${setCan} first=${(x) => { if (!chosen && x !== l) setL(x); }}/>`}</div>`;
 }
 const Head = ({ d, langs, note }) => html`<header class="ph">${langs}<h1>${(d.names && d.names[lang]) || d.name}</h1><p style="color:#CFE6DD">${note}</p></header>`;
 const Oops = ({ e, langs }) => html`<header class="ph">${langs}<h1>Vaani</h1></header><section class="pc"><p>${e.message || t('bad')}</p></section>`;
@@ -33,10 +34,10 @@ function Count({ until, now, done }) {
   return html`<span>${s >= 86400 ? `${Math.floor(s / 86400)}d ` : ''}${p(Math.floor((s % 86400) / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}</span>`;
 }
 
-function Book({ langs }) {
+function Book({ langs, know }) {
   const [d, setD] = useState(null), [bad, setBad] = useState(null), [doc, setDoc] = useState(null), [ses, setSes] = useState(null), me = mem('pme') || {};
   const [f, set] = useState({ name: '', age: '', sex: '', phone: me.phone || '' }), [key, setKey] = useState(null), [num, setNum] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [wait, setWait] = useState(null);
-  const load = () => get('/api/open/clinic/' + code).then((x) => { setD(x); if (x.doctors.length === 1) setDoc(x.doctors[0].id); }).catch(setBad);
+  const load = () => get('/api/open/clinic/' + code).then((x) => { know(x.langs); setD(x); if (x.doctors.length === 1) setDoc(x.doctors[0].id); }).catch(setBad);
   useEffect(() => { load(); const i = setInterval(load, 20000); return () => clearInterval(i); }, []);
   if (bad && !d) return html`<${Oops} e=${bad} langs=${langs}/>`;
   if (!d) return html`<header class="ph">${langs}<h1> </h1></header>`;
@@ -54,9 +55,9 @@ function Book({ langs }) {
       ${S && html`<section class="pc"><form onSubmit=${ask} class="stack" style="gap:14px"><h2>${t('who')}</h2><${Field} label=${t('name')}><input class="in" required minlength="2" maxlength="80" autocomplete="name" value=${f.name} onInput=${(e) => set({ ...f, name: e.target.value })}/><//><div style="display:grid;grid-template-columns:96px 1fr;gap:12px;align-items:end"><${Field} label=${t('age')}><input class="in" required inputmode="numeric" maxlength="3" value=${f.age} onInput=${(e) => set({ ...f, age: e.target.value.replace(/\D/g, '') })}/><//><${Seg} small value=${f.sex} pick=${(v) => set({ ...f, sex: v })} rows=${[['M', t('male')], ['F', t('female')]]}/></div><${Field} label=${t('phone')}><input class="in" required type="tel" autocomplete="tel" value=${f.phone} onInput=${(e) => set({ ...f, phone: e.target.value })}/><//>${alert}<button class="btn" style="min-height:58px;font-size:18px" disabled=${busy}>${S.state === 'full' ? t('wait') : t('go')}</button></form></section>`}`}`;
 }
 
-function Token({ langs, first }) {
+function Token({ langs, know, first }) {
   const [d, setD] = useState(mem('t.' + code)), [bad, setBad] = useState(null), [ask, setAsk] = useState(false), one = useRef(true);
-  const load = () => get('/api/open/visit/' + code).then((x) => { setD(x); setBad(null); mem('t.' + code, x); if (one.current) { one.current = false; first(x.lang); } }).catch((e) => { setBad(e); if (e.code === 404 || e.code === 410) setD(null); });
+  const load = () => get('/api/open/visit/' + code).then((x) => { know(x.langs); setD(x); setBad(null); mem('t.' + code, x); if (one.current) { one.current = false; first(x.lang); } }).catch((e) => { setBad(e); if (e.code === 404 || e.code === 410) setD(null); });
   useEffect(() => { load(); const i = setInterval(() => !document.hidden && load(), 12000), f = () => !document.hidden && load(); document.addEventListener('visibilitychange', f); return () => { clearInterval(i); document.removeEventListener('visibilitychange', f); }; }, []);
   if (!d) return bad ? html`<${Oops} e=${bad} langs=${langs}/>` : html`<header class="ph">${langs}<h1> </h1></header>`;
   const cancel = async () => { try { await post(`/api/open/visit/${code}/cancel`); } catch (e) { setBad(e); } setAsk(false); load(); };

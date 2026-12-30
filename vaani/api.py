@@ -144,26 +144,26 @@ def clinic_logout(w: Me, response: Response):
     return {"ok": True}
 
 
-def card(p: Person) -> dict:
-    return {"id": p.id, "role": p.role, "name": p.name, "names": p.names or {}, "treats": p.treats, "room": p.room,
+def card(p: Person, c: ClinicSettings) -> dict:
+    return {"id": p.id, "role": p.role, "name": p.name, "names": c.names(p.names), "treats": p.treats, "room": p.room,
             "letter": p.letter, "initials": "".join(x[0] for x in p.name.replace("Dr.", "").replace(".", " ").split()[:2]).upper(),
             "has_pin": bool(p.pin)}
 
 
 @api.get("/me")
 def me(w: Me):
-    tv = w.device.only == "tv"
+    tv, c = w.device.only == "tv", service.conf(w.clinic)
     people = [] if tv else w.s.scalars(select(Person).where(Person.clinic_id == w.clinic.id, Person.active).order_by(Person.id))
-    return {"tv": tv, "clinic": {"name": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area},
-            "people": [card(p) for p in people], "person": card(w.person) if w.person else None,
-            "prefs": own_prefs(w.person) if w.person else {"lang": "en", "text_size": 0},
-            "features": service.conf(w.clinic).features.model_dump(), "demo": config.DEMO, "testing": service.testing(),
+    return {"tv": tv, "clinic": {"name": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area},
+            "people": [card(p, c) for p in people], "person": card(w.person, c) if w.person else None, "langs": c.langs,
+            "prefs": own_prefs(w.person, c) if w.person else {"lang": "en", "text_size": 0},
+            "features": c.features.model_dump(), "demo": config.DEMO, "testing": service.testing(),
             "now": w.now.isoformat()}
 
 
-def own_prefs(p: Person) -> dict:
+def own_prefs(p: Person, c: ClinicSettings) -> dict:
     x = service.doc_conf(p) if p.role == "doctor" else StaffSettings.model_validate(p.settings or {})
-    return {"lang": x.lang, "text_size": x.text_size}
+    return {"lang": c.lang(x.lang), "text_size": x.text_size}
 
 
 class StaffPrefs(BaseModel):
@@ -285,7 +285,7 @@ def desk(w: Me):
     for d in service.doctors_of(w.s, w.clinic):
         x, running = service.session_now(w.clinic, d, w.now)
         away = service.on_leave(w.s, d, day)
-        info = card(d) | {"session": None, "leave": away, "running": running, "sessions":
+        info = card(d, c) | {"session": None, "leave": away, "running": running, "sessions":
                           [{"id": y.id, "name": y.name} for y in sessions_on(day, c, service.doc_conf(d))]}
         if x and not away:
             todays = service.visits(w.s, d, day, x.id)
@@ -353,7 +353,7 @@ class BookIn(BaseModel):
     phone: Annotated[str, Field(max_length=20)] = ""
     age: Annotated[int, Field(ge=0, le=120)] | None = None
     sex: Literal["", "M", "F", "O"] = ""
-    lang: Literal["en", "ta", "te"] = "ta"
+    lang: Literal["en", "ta", "te"] = "en"
     here: bool = True
     reason: Annotated[str, Field(max_length=300)] = ""
 
@@ -588,7 +588,7 @@ def slip_data(w: Who, v: Visit) -> dict:
     design = service.doc_conf(d).slip or service.conf(w.clinic).slip
     mm = PAPERS[design.paper]
     return {"design": design.model_dump(), "mm": mm, "qr": qr_svg(v.code), "token": service.token(d, v.number),
-            "clinic": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area,
+            "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area,
             "doctor": ", ".join(x for x in (d.name, d.degree) if x), "reg": d.reg_no, "name": v.patient.name,
             "age": " / ".join(str(x) for x in (v.patient.age, v.patient.sex) if x not in (None, "")),
             "date": service.say_day(v.day)}
@@ -602,7 +602,7 @@ def print_test(w: Me, doctor: int = 0):
     d = next((x for x in docs if x.id == doctor), docs[0] if docs else None)
     design = (service.doc_conf(d).slip if d else None) or service.conf(w.clinic).slip
     return {"design": design.model_dump(), "mm": PAPERS[design.paper], "qr": qr_svg("VTEST23456789"), "token": f"{d.letter if d else 'A'}14",
-            "clinic": w.clinic.name, "names": w.clinic.names or {}, "area": w.clinic.area, "doctor": ", ".join(x for x in (d.name, d.degree) if x) if d else "Dr. Sample",
+            "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area, "doctor": ", ".join(x for x in (d.name, d.degree) if x) if d else "Dr. Sample",
             "reg": d.reg_no if d else "", "name": "Sample Patient", "age": "34 / M", "date": service.say_day(w.now.date()),
             "reference": (config.FILES / str(w.clinic.id) / f"reference-{doctor}.jpg").exists()}
 
@@ -629,7 +629,7 @@ def spare_tokens(w: Who) -> list[dict]:
             code = security.code()
             tokens.append({"number": n, "code": code, "qr": qr_svg(code), "token": service.token(d, n)})
         out.append({"doctor": d.id, "session": x.id, "tokens": tokens,
-                    "slip": {"design": design.model_dump(), "mm": PAPERS[design.paper], "clinic": w.clinic.name, "names": w.clinic.names or {},
+                    "slip": {"design": design.model_dump(), "mm": PAPERS[design.paper], "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names),
                              "area": w.clinic.area, "doctor": ", ".join(t for t in (d.name, d.degree) if t), "reg": d.reg_no, "date": service.say_day(w.now.date())}})
     return out
 
@@ -648,7 +648,7 @@ class SpareWalkin(BaseModel):
     phone: Annotated[str, Field(max_length=20)] = ""
     age: Annotated[int, Field(ge=0, le=120)] | None = None
     sex: Literal["", "M", "F", "O"] = ""
-    lang: Literal["en", "ta", "te"] = "ta"
+    lang: Literal["en", "ta", "te"] = "en"
     at: datetime
 
 
@@ -772,7 +772,7 @@ def doctor_page(w: Me):
     c, day = service.conf(w.clinic), w.now.date()
     own = service.doc_conf(d)
     x, running = service.session_now(w.clinic, d, w.now)
-    out = {"now": w.now.isoformat(), "me": card(d), "text_size": own.text_size, "lang": own.lang, "clicker": own.clicker,
+    out = {"now": w.now.isoformat(), "me": card(d, c), "text_size": own.text_size, "lang": c.lang(own.lang), "clicker": own.clicker,
            "late_choices": c.queue.late_choices, "session": None, "current": None, "next": [], "leave": service.on_leave(w.s, d, day),
            "can_bring_back": None, "late": 0, "body_map": c.features.body_map}
     if x is None:
@@ -918,7 +918,7 @@ def prefs(w: Me):
     d = w.need("doctor")
     logs = w.s.scalars(select(Log).where(Log.about_id == d.id, Log.what.in_(("pin_in", "pin_wrong")))
                        .order_by(Log.id.desc()).limit(12))
-    return {"prefs": service.doc_conf(d).model_dump(include={"text_size", "lang", "clicker"}) | {"lock_minutes": lock_after(w.clinic, d)},
+    return {"prefs": service.doc_conf(d).model_dump(include={"text_size", "clicker"}) | {"lang": service.conf(w.clinic).lang(service.doc_conf(d).lang), "langs": service.conf(w.clinic).langs, "lock_minutes": lock_after(w.clinic, d)},
             "opened": [{"at": f"{service.say_day(x.at.date())}, {service.say_time(x.at)}", "device": x.device,
                         "ok": x.what == "pin_in"} for x in logs]}
 

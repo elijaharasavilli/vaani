@@ -37,6 +37,7 @@ def clinic():
         for n, user in enumerate(("one", "two")):
             conf = ClinicSettings(sessions=[Session(id="m", name="Morning", start="07:10", end="09:40", days=[1, 3]),
                                             Session(id="n", name="Noon", start="12:00", end="14:00")])
+            conf.langs = ["en", "ta", "te"]
             conf.queue.minutes_per_patient = 6
             conf.booking.calls = True
             c = Clinic(username=user, password=PASSWORD, name=f"Clinic {user}", names={}, settings=conf.model_dump(mode="json"),

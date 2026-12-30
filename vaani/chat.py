@@ -17,8 +17,7 @@ from .settings import sessions_on
 
 SAY: dict[str, dict[str, str]] = {
     "hello": {"en": "Welcome to {clinic}.", "ta": "{clinic} வரவேற்கிறது.", "te": "{clinic} కు స్వాగతం."},
-    "lang": {"en": "For Tamil press 1. For Telugu press 2. For English press 3.",
-             "ta": "தமிழுக்கு 1. தெலுங்குக்கு 2. ஆங்கிலத்துக்கு 3.", "te": "తమిళానికి 1. తెలుగుకు 2. ఇంగ్లీషుకు 3."},
+    "lang": {"en": "For English press 3.", "ta": "தமிழுக்கு 1 அழுத்தவும்.", "te": "తెలుగు కోసం 2 నొక్కండి."},     # each language asks in its own words
     "doctor": {"en": "Which doctor?", "ta": "எந்த மருத்துவர்?", "te": "ఏ డాక్టర్?"},
     "when": {"en": "Which time?", "ta": "எந்த நேரம்?", "te": "ఏ సమయం?"},
     "who": {"en": "Who is it for?", "ta": "யாருக்கு?", "te": "ఎవరి కోసం?"},
@@ -125,11 +124,12 @@ class Talk:
         self.known = list(s.scalars(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == self.phone).order_by(Patient.id)))
         if not c.lang and self.known:
             c.lang = self.known[-1].lang
+        self.langs = conf(clinic).langs
         self.replies: list[str] = []
 
     @property
     def lang(self) -> str:
-        return self.c.lang or "en"
+        return self.c.lang if self.c.lang in self.langs else "en"
 
     def add(self, key: str, **v) -> None:
         self.raw(say(key, self.lang, **v))
@@ -158,14 +158,14 @@ class Talk:
         text = " ".join((text or "").split())[:400]
         words = set(re.findall(r"[^\W\d_]+(?:[\u0B80-\u0C7F]+)*", text.casefold())) | {text.casefold()}
         found = lang_of(text)
-        if found:
+        if found in self.langs:
             self.c.lang = found
         b = conf(self.clinic).booking
         if self.via == "call" and not b.calls:
             self.add("off")
             return self.replies
         for w, code in LANGS.items():
-            if w in words and len(words) <= 2:
+            if w in words and len(words) <= 2 and code in self.langs and len(self.langs) > 1:
                 self.c.lang = code
                 for p in self.known:
                     p.lang = code
@@ -174,16 +174,17 @@ class Talk:
                     return self.replies
         if self.c.step == "lang":
             i = self.pick(text, 3)
-            if i is None:
-                self.add("lang")
+            code = ("ta", "te", "en")[i] if i is not None else ""
+            if code not in self.langs:
+                self.raw(self.which_lang())
             else:
-                self.c.lang = ("ta", "te", "en")[i]
+                self.c.lang = code
                 self.start()
             return self.replies
         first = self.via == "call" and not text
-        if first and not self.c.lang:
+        if first and not self.c.lang and len(self.langs) > 1:
             self.raw(say("hello", "en", clinic=self.clinic.name))
-            self.raw(" ".join(say("lang", x) for x in ("ta", "te", "en")))
+            self.raw(self.which_lang())
             self.step("lang")
         elif words & CANCEL:
             self.cancel()
@@ -200,6 +201,9 @@ class Talk:
         else:
             getattr(self, "on_" + self.c.step)(text, words)
         return self.replies
+
+    def which_lang(self) -> str:
+        return " ".join(say("lang", x) for x in ("ta", "te", "en") if x in self.langs)
 
     def clinic_name(self) -> str:
         return (self.clinic.names or {}).get(self.lang) or self.clinic.name

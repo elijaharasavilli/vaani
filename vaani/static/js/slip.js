@@ -1,5 +1,5 @@
 // The printed slip. The same component is the preview on the screen, the paper in the design page and the real print.
-import { html, T } from './core.js';
+import { html, T, uses } from './core.js';
 import { render } from './preact.js';
 
 export const PAPERS = { A5: [148, 210], A6: [105, 148], HALF_A4: [210, 148], ROLL80: [80, 150] };
@@ -18,9 +18,9 @@ const G = '#0F5A48';
 function Table({ f, w, h, edge, bottom, color }) {
   const width = w - f.x - Math.max(edge, 2), height = Math.max(20, bottom - f.y - 2), rows = Math.max(3, Math.min(9, Math.floor((height - 8) / 13)));
   const small = width < 80, cell = small ? 9 : 12, line = `${S(0.3)} solid ${color}`;
-  const head = [['காலை', 'Morn'], ['மதியம்', 'Noon'], ['இரவு', 'Night'], ['', 'Qty']];
+  const own = uses('ta') ? ['காலை', 'மதியம்', 'இரவு', ''] : uses('te') ? ['ఉదయం', 'మధ్యాహ్నం', 'రాత్రి', ''] : null, head = ['Morn', 'Noon', 'Night', 'Qty'].map((b, i) => [own && own[i], b]);
   return html`<div style=${`width:${S(width)};height:${S(height)};border:${line};display:flex;flex-direction:column;color:${color};white-space:nowrap`}>
-    <div style=${`display:flex;height:${S(8)};font-size:${S(small ? 2.2 : 2.7)};font-weight:600`}><span style=${`flex:1;padding:${S(2.4)}`}>Medicine</span>${head.map(([a, b]) => html`<span key=${b} style=${`width:${S(cell)};border-left:${line};text-align:center;padding-top:${S(0.8)};line-height:1.15`}><span style="display:block;font-size:.85em">${a}</span>${b}</span>`)}</div>
+    <div style=${`display:flex;height:${S(8)};font-size:${S(small ? 2.2 : 2.7)};font-weight:600`}><span style=${`flex:1;padding:${S(2.4)}`}>Medicine</span>${head.map(([a, b]) => html`<span key=${b} style=${`width:${S(cell)};border-left:${line};text-align:center;padding-top:${S(own ? 0.8 : 2.4)};line-height:1.15`}>${own && html`<span style="display:block;font-size:.85em">${a}</span>`}${b}</span>`)}</div>
     ${Array.from({ length: rows }, (_, i) => html`<div key=${i} style=${`flex:1;display:flex;border-top:${line}`}><span style="flex:1"></span>${head.map(([, b]) => html`<span key=${b} style=${`width:${S(cell)};border-left:${line}`}></span>`)}</div>`)}</div>`;
 }
 
