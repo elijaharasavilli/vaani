@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import httpx
 from sqlalchemy import delete, select
 
-from . import backup, clock, config, db, live, photos, records, reports, sample, service, whatsapp
+from . import backup, calls, clock, config, db, live, photos, records, reports, sample, service, whatsapp
 from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Person, Visit
 from .settings import minutes, sessions_on
 
@@ -80,6 +80,7 @@ def once() -> int:
                 now = service.now_at(clinic)
                 closed = close_sessions(s, clinic, now)
                 n = closed + reminders(s, clinic, now) + daily_numbers(s, clinic, now)
+                calls.forget_old(s, clinic, now)
                 s.execute(delete(Camera).where(Camera.clinic_id == cid, Camera.ends < now))
                 s.execute(delete(Device).where(Device.clinic_id == cid, Device.seen < now - timedelta(days=180)))
                 s.execute(delete(Code).where(Code.ends < now - timedelta(days=1)))

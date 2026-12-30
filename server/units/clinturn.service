@@ -1,0 +1,24 @@
+[Unit]
+Description=Clinturn clinic app
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=clinturn
+Group=clinturn
+EnvironmentFile=/etc/clinturn.env
+WorkingDirectory=/opt/clinturn/current
+# One worker on purpose: the live screens and the reminders live in this one process.
+ExecStart=/opt/clinturn/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --log-level warning --proxy-headers --forwarded-allow-ips 127.0.0.1 --timeout-graceful-shutdown 5
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/clinturn
+
+[Install]
+WantedBy=multi-user.target

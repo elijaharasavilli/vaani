@@ -50,12 +50,14 @@ def ring_later(s: Db, clinic_id: int) -> None:
 
 # ---------------------------------------------------------------- booking from the poster
 @open_api.get("/clinic/{code}")
-def clinic_page(code: str):
+def clinic_page(code: str, c: str = ""):
+    link = c
     with db.work() as s:
         clinic = clinic_by(s, code)
         c, now = service.conf(clinic), service.now_at(clinic)
+        caller = pass_of(s, clinic, link, now) if link else None
         out = {"name": clinic.name, "names": c.names(clinic.names), "langs": c.langs, "area": clinic.area, "look": service.look(clinic), "now": now.isoformat(), "doctors": [],
-               "on": c.booking.online and not c.booking.paused, "show_count": c.booking.show_count, "confirm": c.booking.confirm_online}
+               "on": (c.booking.calls if caller else c.booking.online) and not c.booking.paused, "caller": caller.phone if caller else None, "show_count": c.booking.show_count, "confirm": c.booking.confirm_online}
         for d in service.doctors_of(s, clinic):
             rows = []
             for n in range(c.booking.open_days_before + 8):
@@ -67,7 +69,7 @@ def clinic_page(code: str):
                     if now >= p["closes"] or len(rows) >= 4:
                         continue
                     free = p["most"] - c.booking.keep_walkin - p["booked"]
-                    if c.booking.online_most is not None:
+                    if c.booking.online_most is not None and not caller:
                         used = s.scalar(select(func.count()).where(Visit.doctor_id == d.id, Visit.day == day, Visit.session == x.id,
                                                                    Visit.source == "online", Visit.state.in_(service.ALIVE))) or 0
                         free = min(free, c.booking.online_most - used)
@@ -80,7 +82,14 @@ def clinic_page(code: str):
         return out
 
 
+def pass_of(s: Db, clinic: Clinic, key: str, now: datetime) -> Code | None:
+    """The link that went to a caller. The phone company told us the number, so no code is needed. For one day and one family."""
+    row = s.get(Code, key[:64])
+    return row if row and row.kind == "call" and row.data.get("clinic") == clinic.id and row.ends > now and row.tries < 8 else None
+
+
 class Ask(BaseModel):
+    link: Annotated[str, Field(max_length=64)] = ""
     doctor: int
     day: date
     session: Annotated[str, Field(max_length=12)]
@@ -120,13 +129,13 @@ def check_code(s: Db, kind: str, key: str, number: str, now: datetime) -> Code |
     return row
 
 
-def ticket(s: Db, clinic: Clinic, d: dict) -> dict:
+def ticket(s: Db, clinic: Clinic, d: dict, source: str = "online") -> dict:
     if d.get("wait"):
-        n = service.join_waiting(s, clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], "online", name=d["name"], phone=d["phone"],
+        n = service.join_waiting(s, clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], source, name=d["name"], phone=d["phone"],
                                  age=d["age"], sex=d["sex"], lang=d["lang"])
         ring_later(s, clinic.id)
         return {"waiting": n}
-    v, new = service.book(s, clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], "online", name=d["name"], phone=d["phone"],
+    v, new = service.book(s, clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], source, name=d["name"], phone=d["phone"],
                           age=d["age"], sex=d["sex"], lang=d["lang"])
     ring_later(s, clinic.id)
     return {"code": v.code, "new": new}
@@ -138,6 +147,10 @@ def ask(code: str, body: Ask, request: Request):
     with db.work() as s:
         clinic = clinic_by(s, code)
         c, now = service.conf(clinic), service.now_at(clinic)
+        caller = pass_of(s, clinic, body.link, now) if body.link else None
+        if caller:
+            caller.tries += 1
+            return ticket(s, clinic, body.model_dump(mode="json") | {"phone": caller.phone, "lang": c.lang(body.lang)}, "call")
         if not c.booking.online or c.booking.paused:
             raise Problem("Online booking is closed now. Please ask the clinic", 409, "off")
         data = body.model_dump(mode="json") | {"phone": service.clean_phone(body.phone), "lang": c.lang(body.lang)}

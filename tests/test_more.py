@@ -112,7 +112,8 @@ def test_call_asks_language_once(clinic):
     r = hear(clinic, "9840012345", "", via="call")
     assert "1" in r[1] and "தமிழுக்கு" in r[1]
     hear(clinic, "9840012345", "3", "1", "1", via="call")
-    r = hear(clinic, "9840012345", "Mala 40", via="call")
+    assert hear(clinic, "9840012345", "Mala 40", via="call")[0].startswith("Mala, 40. Is that right?")
+    r = hear(clinic, "9840012345", "yes", via="call")
     assert r[0] == "Token A1, 5 Jan 2027, come at 7:10 AM."
     r = hear(clinic, "9840012345", "", via="call")
     assert r[0].startswith("Which doctor?")                 # remembered

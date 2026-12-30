@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as Db
 
 from . import clock, config, photos, security, service
-from .models import Base, Clinic, Patient, Person, Slip, Visit
+from .models import Base, Call, Clinic, Patient, Person, Slip, Visit
 from .settings import Session
 
 NAMES = [("Karthik", 34, "M"), ("Suresh", 52, "M"), ("Lakshmi", 29, "F"), ("Imran", 38, "M"), ("Meena", 61, "F"), ("Joseph", 45, "M"),
@@ -166,6 +166,7 @@ def fill(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, past_week
                 doc = first if v.doctor_id == first.id else second
                 s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=v.patient_id, visit_id=v.id, kind="slip", day=day, page=1, file=picture(doc, v.patient, day), added=real))
         service.arrive(s, clinic, next(v for v in order[first.id] if v.state == "booked"))
+        phone_calls(s, clinic, [v for v in order[first.id] if v.source == "call"], start - timedelta(minutes=48))
         s.flush()
     finally:
         clock.playing.set(before)
@@ -189,6 +190,14 @@ def remove(s: Db, clinic: Clinic) -> int:
     s.expunge(clinic)
     s.execute(delete(Clinic).where(Clinic.id == cid))
     return cid
+
+
+def phone_calls(s: Db, clinic: Clinic, booked: list[Visit], at: datetime) -> None:
+    """The calls that led to these tokens, one caller who wants a person, and one missed call."""
+    rows = [{"phone": v.patient.phone, "way": "talk", "state": "token", "visit_id": v.id, "name": v.patient.name, "check": i == 3} for i, v in enumerate(booked[:6])]
+    rows[2:2] = [{"phone": "9840088801", "way": "talk", "state": "person"}, {"phone": "9840088802", "way": "missed", "state": "link", "sent": True}]
+    for i, x in enumerate(rows):
+        s.add(Call(clinic_id=clinic.id, ref=f"sample:{i}", at=at + timedelta(minutes=2 * i), **x))
 
 
 def forget_files(cid: int) -> None:

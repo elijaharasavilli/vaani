@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session as Db
 
 from . import photos, service
 from .api import Me, Who, same_site, slips_for, try_secret
-from .models import Chat, Feedback, Forget, Message, Patient, Person, Slip, Visit, Waiting
+from .models import Call, Chat, Feedback, Forget, Message, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
 
 records = APIRouter(prefix="/api/doctor", dependencies=[Depends(same_site)])
@@ -146,6 +146,7 @@ def forget_now(s: Db, f: Forget) -> list[str]:
         s.flush()
     s.execute(delete(Message).where(Message.visit_id.in_(ids)))
     s.execute(delete(Feedback).where(Feedback.visit_id.in_(ids)))
+    s.execute(update(Call).where(Call.visit_id.in_(ids)).values(visit_id=None, name="", phone="", check=False))
     s.execute(delete(Waiting).where(Waiting.patient_id == p.id, Waiting.doctor_id == f.doctor_id))
     s.execute(update(Visit).where(Visit.id.in_(ids)).values(patient_id=nobody.id, reason="", marks=[], reminded=True))
     s.delete(f)
@@ -161,5 +162,6 @@ def forget_now(s: Db, f: Forget) -> list[str]:
         if p.phone and not family:
             s.execute(delete(Message).where(Message.clinic_id == p.clinic_id, Message.phone == p.phone))
             s.execute(delete(Chat).where(Chat.clinic_id == p.clinic_id, Chat.phone == p.phone))
+            s.execute(delete(Call).where(Call.clinic_id == p.clinic_id, Call.phone == p.phone))
         s.execute(delete(Patient).where(Patient.id == p.id))
     return files

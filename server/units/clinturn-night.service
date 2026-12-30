@@ -1,0 +1,6 @@
+[Unit]
+Description=Clinturn, backup of the night
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/clinturn backup

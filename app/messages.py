@@ -11,6 +11,10 @@ WORDS: dict[str, dict[str, str]] = {
         "en": "{clinic}\nToken {token}, {name}\n{doctor}\n{date}, come at {time}\nShow the QR at the counter.\nSee the queue live: {link}",
         "ta": "{clinic}\nடோக்கன் {token}, {name}\n{doctor}\n{date}, {time} மணிக்கு வாருங்கள்\nQR-ஐ கவுண்டரில் காட்டவும்.\nவரிசையை நேரலையில் பாருங்கள்: {link}",
         "te": "{clinic}\nటోకెన్ {token}, {name}\n{doctor}\n{date}, {time} కు రండి\nQR ను కౌంటర్‌లో చూపండి.\nక్యూ లైవ్‌లో చూడండి: {link}"},
+    "link": {
+        "en": "{clinic}\nYou called us. Book your token here, it takes one minute: {link}\nOr reply BOOK.",
+        "ta": "{clinic}\nநீங்கள் எங்களை அழைத்தீர்கள். இங்கே டோக்கன் பெறுங்கள்: {link}\nஅல்லது BOOK என்று பதில் அனுப்புங்கள்.",
+        "te": "{clinic}\nమీరు మాకు కాల్ చేశారు. ఇక్కడ టోకెన్ తీసుకోండి: {link}\nలేదా BOOK అని రిప్లై ఇవ్వండి."},
     "come_now": {
         "en": "{name}, please come now. {before} people are before you. Token {token}, {clinic}.",
         "ta": "{name}, இப்போது வாருங்கள். உங்களுக்கு முன் {before} பேர். டோக்கன் {token}, {clinic}.",

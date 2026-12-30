@@ -4,7 +4,7 @@ Do these steps once. In every step, run one line, wait until it finishes, then r
 
 ## 1. Unzip
 
-Unzip `clinlane-1.3.0.zip`. You get a folder named `clinlane`. Put it on the drive with free space.
+Unzip `clinturn-1.5.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
 Open the folder, click the address bar at the top, type `powershell` and press Enter. A blue or black window opens, already inside the folder.
 
 ## 2. Check Python
@@ -80,11 +80,26 @@ Say this honestly if they ask: WhatsApp and phone calls are in test mode, they a
 
 Everything is in English. When a clinic wants Tamil or Telugu for its patients: Clinic owner > **Settings** > **Features** > **Languages for patients**. Then the poster, the booking page, the messages and the slip get that language too. The TV speaks English for now.
 
-## Try what is new in 1.3 (10 minutes)
+## Try what is new in 1.5 (5 minutes)
+
+1. **Papers.** Your page, http://localhost:8000/admin > **Papers**. The leaflet for the doctor and the page for the counter are in English and Telugu, the list for the day of installation is for you. Press **Print or save as PDF**, paper A4, and switch on **Background graphics**.
+2. **Server.** When you have the Oracle account, follow [server/README.md](server/README.md).
+
+## What came in 1.4 (10 minutes)
+
+1. **Missed call.** Clinic owner > **Try it** > **Missed call** > Give a missed call. The WhatsApp message appears. Open its link: it already knows the phone number.
+2. **Talking assistant.** Same page, **Phone call** > Call the clinic. Type or speak: the doctor, a name, an age, yes. You get a token. Try 0 for the front desk too.
+3. **Calls.** Sign in as Selvi (front desk) > **Calls**. Call back whoever needs it, and put a name right.
+4. **Normal or Premium.** Your page, http://localhost:8000/admin > a clinic > **Plan and price**. Normal: a missed call sends the link. Premium: the assistant talks.
+5. **Bill.** Same page > **Bills**. Press **UPI ID** once and type yours. Then **New bill** > Print or save as PDF.
+
+Prices are only on your own page. The home page and the clinics never show them.
+
+## What came in 1.3 (10 minutes)
 
 1. **Add a clinic.** Open http://localhost:8000/admin, press **Add a clinic**. Five steps: name and logo, doctors, slip, timings, check. The right side shows their TV, slip and poster while you type.
 2. **Demo in one minute.** Same page, **Demos**. Type a doctor's clinic name, add the logo if you have it, press **Make the demo**. The whole app now carries that clinic's name, with invented patients. It deletes itself after 2 days.
-3. **Logo and colour.** Clinic owner > Settings > **Logo and colour**. The same place has the switch for the small "Runs on Clinlane" line.
+3. **Logo and colour.** Clinic owner > Settings > **Logo and colour**. The same place has the switch for the small "Runs on Clinturn" line.
 4. **Practice.** Front desk > Settings > **Start practice**. New staff can press everything. Nobody there is real and the real queue does not move.
 5. **Feedback.** Front desk: finish one patient. Open that patient's page and give stars. Only the clinic owner sees it: Today > **Feedback**.
 
@@ -120,6 +135,6 @@ The voice comes from the computer that is joined to the TV. Clinic owner > **Set
 
 ## Good to know
 
-- Test mode: no WhatsApp message and no call leaves this computer.
+- Test mode: no WhatsApp message and no call leaves this computer. Missed calls and the assistant can only be tried on the page **Try it** until a phone company is connected.
 - On a phone over Wi-Fi the QR camera does not open, because browsers allow it only on https or localhost. Taking a photo of a slip works.
 - To print without the print window every time, make a Chrome shortcut with `--kiosk-printing` at the end of Target. Set the clinic printer as the default printer first.

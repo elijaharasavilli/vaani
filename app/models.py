@@ -35,7 +35,7 @@ class Clinic(Base):
     area: Mapped[str] = mapped_column(String(80), default="")
     phone: Mapped[str] = mapped_column(String(20), default="")
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
-    plan: Mapped[dict] = mapped_column(JSON, default=dict)       # only the All clinics page reads this
+    plan: Mapped[dict] = mapped_column(JSON, default=dict)       # the price is read only by the All clinics page, the kind of plan by calls.py
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     fails: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)
@@ -186,6 +186,39 @@ class Message(Base):
     media: Mapped[str] = mapped_column(String(120), default="")
     state: Mapped[str] = mapped_column(String(8), default="waiting")   # test, waiting, sent, failed
     at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Call(Base):
+    """One phone call from a patient. What was said is not here, and the voice is never stored."""
+    __tablename__ = "calls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    ref: Mapped[str] = mapped_column(String(80))                 # the phone company's number of this call
+    phone: Mapped[str] = mapped_column(String(20), default="")
+    way: Mapped[str] = mapped_column(String(8))                  # missed, or talk: the assistant answered
+    state: Mapped[str] = mapped_column(String(10), default="open")     # open, token, wait, link, has, again, person, urgent, landline, hidden, none
+    visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id"))
+    name: Mapped[str] = mapped_column(String(80), default="")
+    check: Mapped[bool] = mapped_column(Boolean, default=False)  # the name or age was not understood well
+    sent: Mapped[bool] = mapped_column(Boolean, default=False)   # a WhatsApp message went out for it
+    done: Mapped[bool] = mapped_column(Boolean, default=False)   # the counter called back or looked at the name
+    seconds: Mapped[int] = mapped_column(Integer, default=0)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    __table_args__ = (UniqueConstraint("clinic_id", "ref"),)
+
+
+class Bill(Base):
+    """What a clinic pays for the service. Only the All clinics page sees it."""
+    __tablename__ = "bills"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    number: Mapped[int] = mapped_column(Integer, unique=True)
+    month: Mapped[str] = mapped_column(String(7))                # the first month it covers, 2027-01
+    months: Mapped[int] = mapped_column(Integer, default=1)
+    lines: Mapped[list] = mapped_column(JSON, default=list)      # [words, amount]
+    total: Mapped[int] = mapped_column(Integer)
+    made: Mapped[date] = mapped_column(Date)
+    paid_on: Mapped[date | None] = mapped_column(Date)
 
 
 class Feedback(Base):

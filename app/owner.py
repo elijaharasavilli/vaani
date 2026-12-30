@@ -372,15 +372,14 @@ def only_testing(w: Who) -> None:
 class Say(BaseModel):
     phone: Annotated[str, Field(min_length=7, max_length=20)]
     text: Annotated[str, Field(max_length=400)] = ""
-    via: Literal["whatsapp", "call"] = "whatsapp"
 
 
 @owner.post("/try/say")
 def try_say(body: Say, w: Me):
     only_testing(w)
-    replies = chat.hear(w.s, w.clinic, body.phone, body.text, body.via)
+    replies = chat.hear(w.s, w.clinic, body.phone, body.text)
     changed(w)
-    lang = service.conf(w.clinic).lang(w.s.get(chat.Chat, (w.clinic.id, service.clean_phone(body.phone), body.via)).lang)
+    lang = service.conf(w.clinic).lang(w.s.get(chat.Chat, (w.clinic.id, service.clean_phone(body.phone), "whatsapp")).lang)
     return {"replies": replies, "lang": lang}
 
 

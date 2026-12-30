@@ -24,7 +24,7 @@ def seed(password: str = "malar-demo-1", pin: str = "2580", quiet: bool = False)
         c.slip.warning = "Bring this slip every time."
         clinic = Clinic(username="malar-clinic", password=security.hide(password), name="Malar Clinic",
                         names={"ta": "மலர் கிளினிக்", "te": "మలర్ క్లినిక్"}, area="T. Nagar", settings=c.model_dump(mode="json"),
-                        plan={"stage": "live"}, created=real)
+                        plan={"stage": "live", "tier": "premium", "calls_most": 1000}, created=real)
         s.add(clinic)
         s.flush()
         hidden = security.hide(pin)

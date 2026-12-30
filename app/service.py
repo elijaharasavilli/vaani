@@ -59,6 +59,11 @@ def clean_phone(phone: str) -> str:
     return n
 
 
+def landline(phone: str) -> bool:
+    """An Indian number that cannot have WhatsApp. Mobile numbers have ten digits and begin with 6 to 9."""
+    return len(phone) < 10 or (len(phone) == 10 and phone[0] < "6")
+
+
 def token(doctor: Person, number: int) -> str:
     return f"{doctor.letter}{number}"
 
@@ -147,7 +152,7 @@ HOW_WAS_IT = {"en": "How was your visit? Only the clinic owner reads it: {link}"
 
 def tell(s: Db, clinic: Clinic, v: Visit, kind: str, now: datetime, media: str = "", **values) -> None:
     p = v.patient
-    if not p.phone:
+    if not p.phone or landline(p.phone):
         return
     doctor = s.get_one(Person, v.doctor_id)
     lang = conf(clinic).lang(p.lang)

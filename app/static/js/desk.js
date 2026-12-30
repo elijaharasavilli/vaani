@@ -4,6 +4,7 @@ import { PracticeCard } from './practice.js';
 import { Paper, printSlips } from './slip.js';
 import { ScanBox, useScanner } from './scan.js';
 import { Report } from './report.js';
+import { Calls } from './calls.js';
 import { inside, nextStep, play, tvData } from './line.js';
 import { Rooms } from './rooms.js';
 import { JoinTv } from './join.js';
@@ -119,11 +120,12 @@ export function Desk({ me, lock, reload }) {
   };
   const found = useRef();
   const savePrefs = async (x) => { try { await api('PATCH', '/api/prefs', x); setPrefs({ ...prefs, ...x }); await reload(); } catch (e) { oops(e); } };
-  const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
+  const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ...(me.phone?.way !== 'off' ? [['calls', 'phone', T('Calls')]] : []), ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
   return html`<${Shell} name=${me.clinic.name} nav=${nav} view=${view} go=${setView} lock=${lock} size=${prefs.text_size}>
     ${offline && html`<p class="off" role="status"><${Icon} n="wifi-off"/>${T('No internet. Print slips and press Next here. The TV on this computer goes on. Everything is saved when it comes back.')}</p>`}
-    ${view === 'today' && (data ? html`<${Today} ...${{ data, me, live, print, setModal, offline, found, cam, press, off }}/>` : html`<${Loading} problem=${live.problem}/>`)}
+    ${view === 'today' && (data ? html`<${Today} ...${{ calls: () => setView('calls'), data, me, live, print, setModal, offline, found, cam, press, off }}/>` : html`<${Loading} problem=${live.problem}/>`)}
     ${view === 'pat' && html`<${Patients}/>`}
+    ${view === 'calls' && html`<${Calls}/>`}
     ${view === 'rep' && html`<header class="top"><h1>${T('Report')}</h1></header><${Report} names/>`}
     ${view === 'set' && html`<header class="top"><h1>${T('Settings')}</h1></header><div class="set"><${LangAndSize} prefs=${prefs} save=${savePrefs}/><section class="card"><h2>${T('Printer')}</h2><p class="mut">${T('Print one test slip and look at it.')}</p><button type="button" class="btn w" onClick=${() => setModal(['check'])}><${Icon} n="printer"/>${T('Print a test slip')}</button><${ChangePin}/><p class="mut sm" style="margin-top:22px">${T('Timings, fees and the slip are changed by the clinic owner.')}</p></section>${!TRY && html`<section class="card"><${JoinTv}/></section><${PracticeCard}/>`}</div>`}
     ${modal?.[0] === 'walkin' && html`<${WalkIn} data=${data} offline=${offline} walkOffline=${walkOffline} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
@@ -137,7 +139,7 @@ export function Desk({ me, lock, reload }) {
   <//>`;
 }
 
-function Today({ data, me, live, print: send, setModal, offline, found, cam, press, off }) {
+function Today({ calls, data, me, live, print: send, setModal, offline, found, cam, press, off }) {
   const [doc, setDoc] = useState(0), [tab, setTab] = useState('soon'), [q, setQ] = useState(''), [sel, setSel] = useState(null), [bar, setBar] = useState(null), [feed, setFeed] = useState(0);
   const all = data.visits.filter((v) => v.state !== 'cancelled'), V = all.filter((v) => !doc || v.doctor === doc), dmap = Object.fromEntries(data.doctors.map((d) => [d.id, d]));
   const by = (...s) => V.filter((v) => s.includes(v.state));
@@ -177,6 +179,7 @@ function Today({ data, me, live, print: send, setModal, offline, found, cam, pre
   return html`<div class="notes">
     ${data.check.due && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="printer"/><span><b style="font-weight:600">${T('Print one test slip before patients come')}</b><span class="mut sm" style="display:block">${T('So nobody waits because of paper or a loose cable.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Print a test slip')}</button></div>`}
     ${data.check.ok === false && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px;background:var(--rdl)"><span class="row" style="color:var(--rd)"><${Icon} n="triangle-alert"/><b style="font-weight:600">${T('The test slip did not print right')}</b></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Try again')}</button></div>`}
+    ${data.callers > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="phone"/><span><b style="font-weight:600">${data.callers === 1 ? T('1 caller needs you') : T('{n} callers need you', { n: data.callers })}</b><span class="mut sm" style="display:block">${T('A call back, or a name to look at.')}</span></span></span><button type="button" class="btn w" onClick=${calls}>${T('Open calls')}</button></div>`}
     ${holes > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="camera"/><span><b style="font-weight:600">${holes === 1 ? T('1 slip has no photo') : T('{n} slips have no photo', { n: holes })}</b><span class="mut sm" style="display:block">${T('Take it today. Then the doctor sees it next time.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['nophoto'])}>${T('Show them')}</button></div>`}</div>
     <header class="top"><h1>${T('Front desk')}</h1>
       ${data.doctors.length > 1 && html`<div class="seg dseg" role="group" aria-label=${T('Doctors')} style="background:#fff;border-radius:14px;padding:4px"><button type="button" style="min-height:44px" aria-pressed=${String(!doc)} onClick=${() => setDoc(0)}>${T('All doctors')}</button>${data.doctors.map((d) => html`<button type="button" key=${d.id} style="min-height:44px" aria-pressed=${String(doc === d.id)} onClick=${() => setDoc(d.id)}>${nameOf(d).replace(/^(Dr\.|டாக்டர்|డాక్టర్) (\S\.\s)?/, '$1 ')}</button>`)}</div>`}

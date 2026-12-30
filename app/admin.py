@@ -4,14 +4,15 @@ from __future__ import annotations
 import re
 from datetime import date, timedelta
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Cookie, Depends, File, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import event, func, select
 
-from . import backup, clock, config, db, photos, sample, security, service
+from . import backup, brand, calls, clock, config, db, photos, sample, security, service
 from .api import COOKIE, qr_svg, same_site
-from .models import Admin, Clinic, Device, Log, Message, Person, Visit
+from .models import Admin, Bill, Clinic, Device, Log, Message, Meta, Person, Visit
 from .owner import put_logo
 from .service import Problem
 from .settings import (
@@ -75,6 +76,9 @@ def logout(s: Boss, response: Response):
 class Plan(BaseModel):
     """His price for one clinic. Nothing is fixed: every clinic can have its own."""
     stage: Literal["setup", "trial", "live", "paused"] = "setup"
+    tier: Literal["normal", "premium"] = "normal"               # premium: the assistant talks on the phone, see calls.py
+    calls_most: Annotated[int, Field(ge=1, le=100_000)] | None = 1000      # answered calls in a month. Then callers get the link
+    call_number: Annotated[str, Field(max_length=20)] = ""      # the clinic's number at the phone company
     monthly: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     setup_fee: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     extra_doctor: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
@@ -92,6 +96,9 @@ def health(s, c: Clinic) -> dict:
     failed = s.scalar(select(func.count()).where(Message.clinic_id == c.id, Message.state == "failed", Message.at >= now - timedelta(days=2)))
     plan = Plan.model_validate(c.plan or {})
     alerts = []
+    answered = calls.used(s, c, now) if plan.tier == "premium" else 0
+    if plan.tier == "premium" and plan.calls_most and answered >= plan.calls_most:
+        alerts.append("The calls of this month are used up. Callers get the link now")
     if printed and printed.what == "print_bad":
         alerts.append("The test slip did not print right")
     if failed:
@@ -103,7 +110,7 @@ def health(s, c: Clinic) -> dict:
     if plan.stage == "live" and plan.paid_until and plan.paid_until < now.date():
         alerts.append("The payment is late")
     return {"seen": f"{service.say_day(seen.date())}, {service.say_time(seen)}" if seen else None, "print": None if printed is None else printed.what == "print_ok",
-            "failed": failed, "alerts": alerts, "today": s.scalar(select(func.count()).where(Visit.clinic_id == c.id, Visit.day == start.date(), Visit.state != "cancelled")),
+            "failed": failed, "alerts": alerts, "calls": answered, "missed_calls": calls.missed(s, c, now), "today": s.scalar(select(func.count()).where(Visit.clinic_id == c.id, Visit.day == start.date(), Visit.state != "cancelled")),
             "month": s.scalar(select(func.count()).where(Visit.clinic_id == c.id, Visit.day >= start.date().replace(day=1), Visit.state != "cancelled",
                                                          Visit.arrived_at.is_not(None)))}
 
@@ -137,7 +144,8 @@ class NewClinic(BaseModel):
     sessions: Annotated[list[Session], Field(max_length=6)] = []
     slip: SlipDesign | None = None
     whatsapp: bool = True
-    calls: bool = False
+    calls: bool = True
+    tier: Literal["normal", "premium"] = "normal"
     online: bool = True
     say_names: bool = True
     trial_days: Annotated[int, Field(ge=0, le=90)] = 0
@@ -164,6 +172,7 @@ def clinic_new(body: NewClinic, s: Boss):
         raise Problem(e.errors()[0]["msg"].removeprefix("Value error, "), 422) from e
     conf.booking.whatsapp, conf.booking.calls, conf.booking.online, conf.features.say_names = body.whatsapp, body.calls, body.online, body.say_names
     plan = Plan(stage="trial", trial_ends=clock.now().date() + timedelta(days=body.trial_days)) if body.trial_days else Plan()
+    plan.tier = body.tier
     c = Clinic(username=body.username, password=security.hide(password), name=" ".join(body.name.split()), names={}, area=body.area,
                phone=service.clean_phone(body.phone), settings=conf.model_dump(mode="json"), plan=plan.model_dump(mode="json"), created=clock.now(), active=True, fails=0)
     s.add(c)
@@ -245,7 +254,7 @@ def demo_new(body: DemoIn, s: Boss):
     slug = re.sub(r"[^a-z0-9]+", "-", body.name.lower()).strip("-")[:24] or "clinic"
     password = easy_password()
     c = Clinic(username=f"demo-{slug}-{security.secrets.randbelow(900) + 100}", password=security.hide(password), name=" ".join(body.name.split()), names={}, area=body.area.strip(),
-               settings={}, plan={"password": password}, created=clock.now(), active=True, fails=0, kind="demo", ends=clock.now() + timedelta(days=DEMO_DAYS))
+               settings={}, plan={"password": password, "tier": "premium", "calls_most": None}, created=clock.now(), active=True, fails=0, kind="demo", ends=clock.now() + timedelta(days=DEMO_DAYS))
     s.add(c)
     s.flush()
     evening(s, c, body.doctors, look)
@@ -313,6 +322,9 @@ def clinic_change(cid: int, body: ClinicPatch, s: Boss):
     if body.active is not None:
         c.active = body.active
     if body.plan is not None:
+        body.plan.call_number = service.clean_phone(body.plan.call_number)
+        if body.plan.call_number and any((x.plan or {}).get("call_number") == body.plan.call_number for x in s.scalars(select(Clinic).where(Clinic.id != c.id))):
+            raise Problem("Another clinic already uses this number for calls")
         c.plan = body.plan.model_dump(mode="json")
     return {"ok": True}
 
@@ -325,6 +337,130 @@ def clinic_password(cid: int, s: Boss):
     for d in s.scalars(select(Device).where(Device.clinic_id == c.id)):
         s.delete(d)
     return {"password": password}
+
+
+# ---------------------------------------------------------------- the monthly bill. It is printed or saved as a PDF by the browser
+class Pay(BaseModel):
+    """Who is paid. The UPI address is typed on this page and stays in the database."""
+    payee: Annotated[str, Field(max_length=60)] = ""
+    upi: Annotated[str, Field(max_length=80)] = ""
+    phone: Annotated[str, Field(max_length=20)] = ""
+
+    @field_validator("upi")
+    @classmethod
+    def looks_right(cls, v):
+        v = v.strip()
+        if v and not re.fullmatch(r"[A-Za-z0-9._-]{2,60}@[A-Za-z][A-Za-z0-9]{1,30}", v):
+            raise ValueError("This UPI ID does not look right. Example: name@bank")
+        return v
+
+
+def pay_now(s) -> Pay:
+    row = s.get(Meta, "pay")
+    return Pay.model_validate_json(row.value) if row else Pay()
+
+
+@admin.get("/papers")
+def papers(s: Boss):
+    """What the printed papers need: the phone number and a QR that opens a WhatsApp chat."""
+    phone = brand.phone()
+    digits = "".join(x for x in phone if x.isdigit())
+    return {"phone": phone, "email": brand.EMAIL, "qr": qr_svg(f"https://wa.me/{digits}") if digits else None}
+
+
+@admin.get("/pay")
+def pay_get(s: Boss):
+    return pay_now(s).model_dump()
+
+
+@admin.put("/pay")
+def pay_put(body: Pay, s: Boss):
+    row = s.get(Meta, "pay") or Meta(key="pay")
+    row.value = body.model_dump_json()
+    s.add(row)
+    return {"ok": True}
+
+
+def later(month: str, n: int) -> date:
+    """The first day of the month that is n months later."""
+    y, m = divmod(int(month[:4]) * 12 + int(month[5:]) - 1 + n, 12)
+    return date(y, m + 1, 1)
+
+
+def bill_row(s, b: Bill, pay: Pay) -> dict:
+    c, last = s.get_one(Clinic, b.clinic_id), later(b.month, b.months) - timedelta(days=1)
+    first = later(b.month, 0)
+    link = f"upi://pay?pa={pay.upi}&pn={quote(pay.payee)}&am={b.total}.00&cu=INR&tn={quote(f'Bill {b.number}')}"
+    return {"id": b.id, "number": b.number, "clinic": c.name, "area": c.area, "lines": b.lines, "total": b.total, "made": service.say_day(b.made), "months": b.months,
+            "period": first.strftime("%B %Y") if b.months == 1 else f"{first.strftime('%b %Y')} to {last.strftime('%b %Y')}",
+            "paid": service.say_day(b.paid_on) if b.paid_on else None, "qr": qr_svg(link) if pay.upi and not b.paid_on else None, "pay": pay.model_dump()}
+
+
+@admin.get("/clinics/{cid}/bills")
+def bills(cid: int, s: Boss):
+    c, pay = one(s, cid), pay_now(s)
+    return {"bills": [bill_row(s, b, pay) for b in s.scalars(select(Bill).where(Bill.clinic_id == c.id).order_by(Bill.id.desc()))]}
+
+
+class NewBill(BaseModel):
+    month: Annotated[str, Field(pattern=r"^20\d\d-(0[1-9]|1[0-2])$")]
+    months: Annotated[int, Field(ge=1, le=12)] = 1
+    pay_months: Annotated[int, Field(ge=1, le=12)] | None = None         # a year for the price of ten months
+    setup: bool = False
+    extra_doctors: Annotated[int, Field(ge=0, le=25)] = 0
+
+
+@admin.post("/clinics/{cid}/bills")
+def bill_new(cid: int, body: NewBill, s: Boss):
+    c = one(s, cid)
+    p, n = Plan.model_validate(c.plan or {}), min(body.pay_months or body.months, body.months)
+    if not p.monthly:
+        raise Problem("Write the price for each month first, and save it")
+    if body.setup and not p.setup_fee:
+        raise Problem("Write the setup price first, and save it")
+    if body.extra_doctors and not p.extra_doctor:
+        raise Problem("Write the price of an extra doctor first, and save it")
+    for b in s.scalars(select(Bill).where(Bill.clinic_id == c.id)):
+        if b.month < later(body.month, body.months).isoformat()[:7] and body.month < later(b.month, b.months).isoformat()[:7]:
+            raise Problem(f"Bill {b.number} already covers this time")
+    of = "" if n == 1 else f", {n} months" + (f" (for {body.months})" if n != body.months else "")
+    lines = [[f"{'Premium' if p.tier == 'premium' else 'Normal'} plan{of}", p.monthly * n]]
+    if body.extra_doctors:
+        lines.append([f"Extra doctors: {body.extra_doctors}{of}", p.extra_doctor * body.extra_doctors * n])
+    if body.setup:
+        lines.append(["Setting up, once", p.setup_fee])
+    b = Bill(clinic_id=c.id, number=(s.scalar(select(func.max(Bill.number))) or 100) + 1, month=body.month, months=body.months, lines=lines, total=sum(x[1] for x in lines),
+             made=service.now_at(c).date())
+    s.add(b)
+    s.flush()
+    return bill_row(s, b, pay_now(s))
+
+
+def bill_of(s, bid: int) -> Bill:
+    b = s.get(Bill, bid)
+    if b is None:
+        raise Problem("Not found", 404)
+    return b
+
+
+@admin.post("/bills/{bid}/paid")
+def bill_paid(bid: int, s: Boss):
+    b = bill_of(s, bid)
+    c = s.get_one(Clinic, b.clinic_id)
+    b.paid_on = b.paid_on or service.now_at(c).date()
+    p, until = Plan.model_validate(c.plan or {}), later(b.month, b.months) - timedelta(days=1)
+    p.paid_until = max(until, p.paid_until or until)
+    c.plan = p.model_dump(mode="json")
+    return {"ok": True}
+
+
+@admin.delete("/bills/{bid}")
+def bill_delete(bid: int, s: Boss):
+    b = bill_of(s, bid)
+    if b.paid_on:
+        raise Problem("A paid bill stays", 409)
+    s.delete(b)
+    return {"ok": True}
 
 
 def make(username: str, password: str) -> None:

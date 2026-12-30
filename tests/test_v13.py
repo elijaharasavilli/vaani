@@ -314,3 +314,12 @@ def test_feedback_goes_with_the_patient(clinic, screens):
         s.add(Forget(doctor_id=clinic["one.Dr. A"], patient_id=s.get_one(Visit, v).patient_id, on=clock.now().date()))
     jobs.once()
     assert count(Feedback, clinic["one"]) == 0
+
+
+def test_contact_on_the_home_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(brand, "PHONE_FILE", tmp_path / "phone.txt")
+    assert "tel:" not in brand.contact() and brand.EMAIL in brand.contact()              # no file: only the email
+    (tmp_path / "phone.txt").write_bytes("\ufeff+91 98400 00000\r\n".encode())            # saved by Notepad
+    assert 'href="tel:+919840000000">+91 98400 00000<' in brand.contact() and "wa.me/919840000000" in brand.contact()
+    monkeypatch.setenv("APP_PHONE", "+91 1")
+    assert "+91 98400" not in brand.contact()

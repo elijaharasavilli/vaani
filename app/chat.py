@@ -53,6 +53,31 @@ SAY: dict[str, dict[str, str]] = {
     "help": {"en": "Reply BOOK for a token, STATUS for the queue, CANCEL to cancel. In an emergency go to a hospital at once.",
              "ta": "டோக்கனுக்கு BOOK, வரிசைக்கு STATUS, ரத்து செய்ய CANCEL. அவசரம் என்றால் உடனே மருத்துவமனைக்குச் செல்லுங்கள்.",
              "te": "టోకెన్ కోసం BOOK, క్యూ కోసం STATUS, రద్దుకు CANCEL. అత్యవసరమైతే వెంటనే ఆసుపత్రికి వెళ్లండి."},
+    # only on a phone call. A key that ends with _call is said instead of the same key without it
+    "hello_call": {"en": "Welcome to {clinic}. I am the automatic booking assistant. To speak to a person, press 0.",
+                   "ta": "{clinic} வரவேற்கிறது. நான் தானியங்கி முன்பதிவு உதவியாளர். ஊழியரிடம் பேச 0 அழுத்தவும்.",
+                   "te": "{clinic} కు స్వాగతం. నేను ఆటోమేటిక్ బుకింగ్ అసిస్టెంట్‌ని. సిబ్బందితో మాట్లాడటానికి 0 నొక్కండి."},
+    "ask_name": {"en": "What is the patient's name?", "ta": "நோயாளியின் பெயர் என்ன?", "te": "పేషెంట్ పేరు ఏమిటి?"},
+    "again_name": {"en": "Sorry, I did not hear the name. Please say only the name.", "ta": "மன்னிக்கவும், பெயர் கேட்கவில்லை. பெயரை மட்டும் சொல்லுங்கள்.",
+                   "te": "క్షమించండి, పేరు వినిపించలేదు. పేరు మాత్రమే చెప్పండి."},
+    "ask_age": {"en": "What is the age? You can say it or press the numbers.", "ta": "வயது என்ன? சொல்லலாம் அல்லது எண்களை அழுத்தலாம்.", "te": "వయసు ఎంత? చెప్పవచ్చు లేదా నంబర్లు నొక్కవచ్చు."},
+    "again_age": {"en": "Sorry, I did not hear the age. Please press the numbers.", "ta": "மன்னிக்கவும், வயது கேட்கவில்லை. எண்களை அழுத்துங்கள்.", "te": "క్షమించండి, వయసు వినిపించలేదు. నంబర్లు నొక్కండి."},
+    "right": {"en": "{who}. Is that right? Say yes or press 1. To change it, press 2.", "ta": "{who}. சரியா? ஆம் என்றால் 1, மாற்ற 2 அழுத்தவும்.", "te": "{who}. ఇది సరైనదేనా? అవును అయితే 1, మార్చడానికి 2 నొక్కండి."},
+    "mobile": {"en": "Which mobile number has WhatsApp? Please press the ten numbers.", "ta": "எந்த மொபைல் எண்ணில் WhatsApp உள்ளது? பத்து எண்களை அழுத்துங்கள்.",
+               "te": "ఏ మొబైల్ నంబర్‌లో WhatsApp ఉంది? పది నంబర్లు నొక్కండి."},
+    "sent": {"en": "I sent it to your WhatsApp. Show the QR at the counter.", "ta": "உங்கள் WhatsApp-க்கு அனுப்பினேன். QR-ஐ கவுண்டரில் காட்டவும்.", "te": "మీ WhatsApp కు పంపాను. QR ను కౌంటర్‌లో చూపండి."},
+    "write_down": {"en": "Please write the token down.", "ta": "டோக்கனை எழுதிக்கொள்ளுங்கள்.", "te": "టోకెన్ రాసుకోండి."},
+    "person": {"en": "The front desk will call you back. Thank you.", "ta": "வரவேற்பிலிருந்து உங்களை அழைப்பார்கள். நன்றி.", "te": "ఫ్రంట్ డెస్క్ మీకు తిరిగి కాల్ చేస్తుంది. ధన్యవాదాలు."},
+    "urgent": {"en": "In an emergency do not wait for a token. Go to the nearest hospital now, or call 108. The front desk will also call you back.",
+               "ta": "அவசரம் என்றால் டோக்கனுக்குக் காத்திருக்க வேண்டாம். உடனே அருகிலுள்ள மருத்துவமனைக்குச் செல்லுங்கள், அல்லது 108 அழையுங்கள். வரவேற்பிலிருந்தும் அழைப்பார்கள்.",
+               "te": "అత్యవసరమైతే టోకెన్ కోసం ఆగకండి. వెంటనే దగ్గర్లోని ఆసుపత్రికి వెళ్లండి, లేదా 108 కు కాల్ చేయండి. ఫ్రంట్ డెస్క్ కూడా మీకు కాల్ చేస్తుంది."},
+    "hidden": {"en": "Your number is hidden, so I cannot send a token. Please call from a number that is shown.", "ta": "உங்கள் எண் மறைக்கப்பட்டுள்ளது. எண் தெரியும்படி அழையுங்கள்.",
+               "te": "మీ నంబర్ దాచబడింది. నంబర్ కనిపించేలా కాల్ చేయండి."},
+    "press_call": {"en": "Say or press the number.", "ta": "எண்ணைச் சொல்லுங்கள் அல்லது அழுத்துங்கள்.", "te": "నంబర్ చెప్పండి లేదా నొక్కండి."},
+    "full_call": {"en": "All tokens are booked. To join the waiting list, press 1.", "ta": "எல்லா டோக்கன்களும் முடிந்தன. காத்திருப்புப் பட்டியலில் சேர 1 அழுத்தவும்.",
+                  "te": "టోకెన్లన్నీ అయిపోయాయి. వెయిటింగ్ లిస్టులో చేరడానికి 1 నొక్కండి."},
+    "no_token_call": {"en": "This number has no token.", "ta": "இந்த எண்ணுக்கு டோக்கன் இல்லை.", "te": "ఈ నంబర్‌కు టోకెన్ లేదు."},
+    "help_call": {"en": "Thank you. Please call again to book.", "ta": "நன்றி. முன்பதிவு செய்ய மீண்டும் அழையுங்கள்.", "te": "ధన్యవాదాలు. బుక్ చేయడానికి మళ్లీ కాల్ చేయండి."},
     "bye": {"en": "Thank you.", "ta": "நன்றி.", "te": "ధన్యవాదాలు."},
 }
 
@@ -61,6 +86,21 @@ CANCEL = {"cancel", "ரத்து", "రద్దు"}
 STATUS = {"status", "queue", "where", "வரிசை", "క్యూ"}
 WAIT = {"wait", "காத்திரு", "వెయిట్"}
 LANGS = {"tamil": "ta", "தமிழ்": "ta", "telugu": "te", "తెలుగు": "te", "english": "en"}
+
+
+YES = {"yes", "yeah", "yep", "correct", "right", "ok", "okay", "ஆம்", "ஆமா", "சரி", "అవును", "సరే"}
+NO = {"no", "nope", "wrong", "change", "இல்லை", "மாற்று", "కాదు", "మార్చండి"}
+PERSON = re.compile(r"\b(front desk|reception(ist)?|human|real person|a person|staff|operator)\b", re.I)
+URGENT = re.compile(r"\b(emergency|accident|unconscious|not breathing|(can'?t|cannot|can not) breathe|heart attack|chest pain|heavy bleeding|snake ?bite|seizure|ambulance)\b|அவசரம்|అత్యవసర", re.I)
+UNITS = dict(zip("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(), range(20)))
+TENS = dict(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+SPOKEN = re.compile(rf"\b(?:({'|'.join(TENS)})(?:[ -]({'|'.join(k for k, v in UNITS.items() if 0 < v < 10)}))?|({'|'.join(UNITS)}))\b", re.I)
+AROUND = re.compile(r"\b(it'?s|it|this|that|i|am|i'm|the|patients?|patient's|hello|hi|yes|sir|madam|his|her|our|son|daughter|wife|husband|mother|father|called|of|and|a|to|want|need|in)\b", re.I)
+
+
+def in_numbers(text: str) -> str:
+    """'thirty four' gives '34'. Speech is sometimes written in words."""
+    return SPOKEN.sub(lambda m: str(TENS[m[1].lower()] + (UNITS[m[2].lower()] if m[2] else 0)) if m[1] else str(UNITS[m[3].lower()]), text)
 
 
 def say(key: str, lang: str, **v) -> str:
@@ -126,13 +166,14 @@ class Talk:
             c.lang = self.known[-1].lang
         self.langs = conf(clinic).langs
         self.replies: list[str] = []
+        self.outcome, self.check, self.visit = "", False, None        # for calls.py: token, wait, person or urgent
 
     @property
     def lang(self) -> str:
         return self.c.lang if self.c.lang in self.langs else "en"
 
     def add(self, key: str, **v) -> None:
-        self.raw(say(key, self.lang, **v))
+        self.raw(say(key + "_call" if self.via == "call" and key + "_call" in SAY else key, self.lang, **v))
 
     def raw(self, text: str) -> None:
         self.replies.append(text)
@@ -145,8 +186,7 @@ class Talk:
 
     def menu(self, key: str, rows: list[str]) -> None:
         lines = [say(key, self.lang)] + [f"{i}. {r}" for i, r in enumerate(rows, 1)]
-        if self.via == "whatsapp":
-            lines.append(say("press", self.lang))
+        lines.append(say("press" if self.via == "whatsapp" else "press_call", self.lang))
         self.raw("\n".join(lines))
 
     def pick(self, text: str, n: int) -> int | None:
@@ -156,6 +196,16 @@ class Talk:
     # ------------------------------------------------------------ the conversation
     def hear(self, text: str) -> list[str]:
         text = " ".join((text or "").split())[:400]
+        if self.via == "call":
+            if not text:                        # a new call begins at the beginning
+                self.clear()
+            text = in_numbers(text)
+            wants = "urgent" if URGENT.search(text) else "person" if PERSON.search(text) or (text == "0" and self.c.step != "age") else ""
+            if wants:
+                self.clear()
+                self.outcome = wants
+                self.add(wants)
+                return self.replies
         words = set(re.findall(r"[^\W\d_]+(?:[\u0B80-\u0C7F]+)*", text.casefold())) | {text.casefold()}
         found = lang_of(text)
         if found in self.langs:
@@ -276,8 +326,11 @@ class Talk:
             self.step("who", who=[p.id for p in self.known[-6:]])
             self.menu("who", [p.name for p in self.known[-6:]] + [say("new", self.lang)])
         else:
-            self.step("name")
-            self.add("name")
+            self.ask_name()
+
+    def ask_name(self) -> None:
+        self.step("name", tries=0)
+        self.add("ask_name" if self.via == "call" else "name")
 
     def on_who(self, text: str, words: set) -> None:
         ids = self.c.data["who"]
@@ -288,13 +341,73 @@ class Talk:
         elif i is None:
             self.add("press")
         elif i == len(ids):
-            self.step("name")
-            self.add("name")
+            self.ask_name()
         else:
             p = self.s.get_one(Patient, ids[i])
             self.book(p.name, p.age, p.sex)
 
+    # On a call: one question at a time, each asked twice at most. Then the token is given anyway, and the counter looks at the name
+    def call_name(self, text: str) -> None:
+        name, age, sex = name_age(AROUND.sub(" ", text))
+        if len(name) < 2:
+            if not self.c.data.get("tries"):
+                self.step("name", tries=1)
+                self.add("again_name")
+                return
+            name = f"Caller {self.phone[-4:]}"
+            self.step("name", check=True)
+        name = name.title() if name.isascii() and name.islower() else name
+        self.step("age", name=name, age=age, sex=sex, tries=0, check=bool(self.c.data.get("check")) or len(name.split()) > 4)
+        self.add("ask_age") if age is None else self.call_right()
+
+    def on_age(self, text: str, words: set) -> None:
+        age = next((int(x) for x in re.findall(r"\d+", text) if int(x) <= 120), None)
+        if age is None and not self.c.data.get("tries"):
+            self.step("age", tries=1)
+            self.add("again_age")
+            return
+        self.step("age", age=age, check=self.c.data["check"] or age is None)
+        self.call_right()
+
+    def call_right(self) -> None:
+        if service.landline(self.phone) and "mobile" not in self.c.data:
+            self.step("mobile", tries=0)
+            self.add("mobile")
+            return
+        self.step("right", tries=0)
+        self.add("right", who=", ".join(str(x) for x in (self.c.data["name"], self.c.data["age"]) if x is not None))
+
+    def on_mobile(self, text: str, words: set) -> None:
+        phone = service.clean_phone(text)
+        good = len(phone) == 10 and not service.landline(phone)
+        if not good and not self.c.data["tries"]:
+            self.step("mobile", tries=1)
+            self.add("mobile")
+            return
+        self.step("mobile", mobile=phone if good else "")
+        self.call_right()
+
+    def on_right(self, text: str, words: set) -> None:
+        d = self.c.data
+        if words & NO or text == "2":
+            if d.get("rounds", 0) >= 1:             # changed once already: give the token, a person looks at the name
+                self.step("right", check=True)
+            else:
+                self.step("name", rounds=1, check=False)
+                self.ask_name()
+                return
+        elif not (words & YES or text == "1"):
+            if not d["tries"]:
+                self.call_right()
+                self.step("right", tries=1)
+                return
+            self.step("right", check=True)
+        self.book(self.c.data["name"], self.c.data["age"], self.c.data["sex"])
+
     def on_name(self, text: str, words: set) -> None:
+        if self.via == "call":
+            self.call_name(text)
+            return
         name, age, sex = name_age(text)
         if len(name) < 2:
             self.add("name")
@@ -305,7 +418,7 @@ class Talk:
         d = self.c.data
         try:
             v, new = service.book(self.s, self.clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], self.via,
-                                  name=name, phone=self.phone, age=age, sex=sex, lang=self.lang)
+                                  name=name, phone=d.get("mobile") or self.phone, age=age, sex=sex, lang=self.lang)
         except Problem as e:
             if e.kind == "full" and conf(self.clinic).booking.wait_list:
                 self.step("full", full=True, name=name, age=age, sex=sex)
@@ -318,15 +431,23 @@ class Talk:
         doctor = self.s.get_one(Person, v.doctor_id)
         if not new:
             self.add("same", token=token(doctor, v.number), date=say_day(v.day), time=say_time(v.come_at))
+            if self.via == "call":
+                service.tell(self.s, self.clinic, v, "booked", self.now)
         elif self.via == "call":
             self.add("come", token=token(doctor, v.number), date=say_day(v.day), time=say_time(v.come_at))
+        if self.via == "call":
+            self.add("write_down" if service.landline(v.patient.phone) else "sent")
             self.add("bye")
+            self.outcome, self.check, self.visit = "token", bool(d.get("check")), v
         self.c.data = {"visit": v.id}
         self.c.step = "why" if self.via == "whatsapp" and new else ""
         if self.c.step:
             self.add("ask_why")
 
     def on_full(self, text: str, words: set) -> None:
+        if self.via == "call":
+            self.wait() if text == "1" or words & YES else self.clear()
+            return
         self.start(text) if words & BOOK else self.add("full")
 
     def on_why(self, text: str, words: set) -> None:
@@ -342,8 +463,9 @@ class Talk:
     def wait(self) -> None:
         d = self.c.data
         n = service.join_waiting(self.s, self.clinic, d["doctor"], date.fromisoformat(d["day"]), d["session"], self.via,
-                                 name=d["name"], phone=self.phone, age=d["age"], sex=d["sex"], lang=self.lang)
+                                 name=d["name"], phone=d.get("mobile") or self.phone, age=d["age"], sex=d["sex"], lang=self.lang)
         self.add("waiting", n=n)
+        self.outcome = "wait"
         self.clear()
 
     def mine(self) -> list[Visit]:
@@ -419,13 +541,16 @@ class Talk:
         self.add("saved", name=p.name)
 
 
-def hear(s: Db, clinic: Clinic, phone: str, text: str, via: str = "whatsapp", file: str | None = None) -> list[str]:
-    """One message comes in. The replies are saved in the outbox and also returned."""
+def talk(s: Db, clinic: Clinic, phone: str, text: str, via: str = "whatsapp", file: str | None = None) -> Talk:
+    """One message or one spoken sentence comes in. The replies are saved in the outbox and are in talk.replies."""
     t = Talk(s, clinic, phone, via)
     s.add(Message(clinic_id=clinic.id, phone=t.phone, kind="in" if via == "whatsapp" else "heard", text=(text or "")[:400], media="photo" if file else "", state="got", at=t.now))
     s.flush()
-    replies = t.picture(file) if file else t.hear(text)
-    for r in replies:
+    for r in t.picture(file) if file else t.hear(text):
         s.add(Message(clinic_id=clinic.id, phone=t.phone, kind="reply" if via == "whatsapp" else "voice", text=r,
                       state="test" if service.testing(t.clinic) or via == "call" else "waiting", at=t.now))
-    return replies
+    return t
+
+
+def hear(s: Db, clinic: Clinic, phone: str, text: str, via: str = "whatsapp", file: str | None = None) -> list[str]:
+    return talk(s, clinic, phone, text, via, file).replies

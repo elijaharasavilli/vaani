@@ -1,0 +1,6 @@
+[Unit]
+Description=Clinturn, look if the app answers
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/clinturn check

@@ -168,7 +168,12 @@ def me(w: Me):
             "people": [card(p, c) for p in people], "person": card(w.person, c) if w.person else None, "langs": c.langs,
             "prefs": own_prefs(w.person, c) if w.person else {"lang": "en", "text_size": 0},
             "features": c.features.model_dump(), "demo": service.is_demo(w.clinic), "testing": service.testing(w.clinic), "look": service.look(w.clinic), "kind": w.clinic.kind,
-            "now": w.now.isoformat()}
+            "phone": None if tv else phone_card(w), "now": w.now.isoformat()}
+
+
+def phone_card(w: Who) -> dict:
+    from . import calls                 # calls.py uses this file too
+    return calls.card(w.s, w.clinic, w.now)
 
 
 def own_prefs(p: Person, c: ClinicSettings) -> dict:
@@ -288,7 +293,7 @@ def desk(w: Me):
     out = {"now": w.now.isoformat(), "day": service.say_day(day), "features": c.features.model_dump(),
            "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "late_after": c.queue.late_after,
            "late_choices": c.queue.late_choices, "tv": c.tv.model_dump(), "doctors": [], "visits": [],
-           "check": print_check(w, c), "wait_list": waiting_rows(w, day), "paused": c.booking.paused}
+           "check": print_check(w, c), "wait_list": waiting_rows(w, day), "paused": c.booking.paused, "callers": callers(w) if c.booking.calls else 0}
     pictures: dict[int, list[int]] = {}
     for vid, sid in w.s.execute(select(Slip.visit_id, Slip.id).where(Slip.clinic_id == w.clinic.id, Slip.day == day, Slip.kind == "slip").order_by(Slip.id)):
         pictures.setdefault(vid, []).append(sid)
@@ -326,6 +331,11 @@ def desk(w: Me):
                      "back": service.back_words(line_row, w.now), "again": line_row.again, "late": line_row.late_minutes}
         out["doctors"].append(info)
     return out
+
+
+def callers(w: Who) -> int:
+    from . import calls
+    return calls.waiting(w.s, w.clinic, w.now)
 
 
 def print_check(w: Who, c: ClinicSettings) -> dict:

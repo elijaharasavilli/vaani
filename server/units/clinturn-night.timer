@@ -1,0 +1,9 @@
+[Unit]
+Description=Clinturn, every night at 00:30 in India
+
+[Timer]
+OnCalendar=*-*-* 00:30:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

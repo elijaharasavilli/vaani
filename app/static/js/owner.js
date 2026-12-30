@@ -124,10 +124,10 @@ function A4({ p, mm }) {
 const VOICE = { en: 'en-IN', ta: 'ta-IN', te: 'te-IN' };
 function Try({ me }) {
   const [tab, setTab] = useState('wa'), [phone, setPhone] = useState('9840055501');
-  return html`<header class="top"><h1>${T('Try it')}</h1><${Seg} style="background:#fff;border-radius:14px;padding:4px" value=${tab} pick=${setTab} rows=${[['wa', 'WhatsApp'], ['call', T('Phone call')], ...(me.demo ? [['rush', T('Rush')]] : [])]}/></header>
+  return html`<header class="top"><h1>${T('Try it')}</h1><${Seg} style="background:#fff;border-radius:14px;padding:4px" value=${tab} pick=${setTab} rows=${[['wa', 'WhatsApp'], ['missed', T('Missed call')], ...(me.phone?.premium ? [['call', T('Phone call')]] : []), ...(me.demo ? [['rush', T('Rush')]] : [])]}/></header>
     <p class="off" style="font-weight:500"><${Icon} n="flask-conical"/>${T('Test mode. Nothing goes to a real phone. The tokens are real tokens of this clinic, and you see them on the front desk.')}</p>
     ${tab !== 'rush' && html`<label class="row" style="max-width:420px"><span class="mut" style="white-space:nowrap">${T('Pretend to be this phone')}</span><input class="in" type="tel" value=${phone} onChange=${(e) => setPhone(e.target.value)}/></label>`}
-    ${tab === 'wa' && html`<${WhatsApp} phone=${phone} key=${phone}/>`}${tab === 'call' && html`<${Call} phone=${phone} key=${phone}/>`}${tab === 'rush' && html`<${Rush}/>`}`;
+    ${tab === 'wa' && html`<${WhatsApp} phone=${phone} key=${phone}/>`}${tab === 'missed' && html`<${Missed} phone=${phone} key=${phone}/>`}${tab === 'call' && html`<${Call} phone=${phone} key=${phone}/>`}${tab === 'rush' && html`<${Rush}/>`}`;
 }
 
 function WhatsApp({ phone }) {
@@ -142,18 +142,39 @@ function WhatsApp({ phone }) {
     <section class="card"><h2 style="margin-bottom:10px">${T('Things to try')}</h2><div style="display:flex;flex-wrap:wrap;gap:8px">${['hi', 'Karthik 34 male', ...(uses('ta') ? ['கார்த்திக் 34'] : []), ...(uses('te') ? ['కార్తీక్ 34'] : []), '1', '2', 'status', 'MORE', 'cancel'].map((x) => html`<button type="button" class="btn s" key=${x} onClick=${() => say(x)}>${x}</button>`)}</div><p class="mut" style="margin-top:16px;font-size:15px">${T('The token comes first. Only then it asks for today’s problem, so nobody loses a place while typing.')}</p></section></div>`;
 }
 
+const newRef = () => [...crypto.getRandomValues(new Uint8Array(9))].map((x) => x.toString(36)).join('');
+const Sent = ({ text }) => html`<div class="phone" style="min-height:0;height:auto;flex:none"><div class="bub" style="overflow-wrap:anywhere">${text.split(/(https?:\/\/\S+)/).map((x) => (/^http/.test(x) ? html`<a class="lk" style="padding:0;display:inline;min-height:0" href=${x} target="_blank" rel="noopener">${x.replace(/^https?:\/\//, '').replace(/\?.*/, '')}</a>` : x))}</div></div>`;
+
+/** One missed call, and the WhatsApp message that comes back. */
+function Missed({ phone }) {
+  const [r, setR] = useState(null), [busy, setBusy] = useState(false);
+  const go = async () => { setBusy(true); setR(null); try { const x = await post('/api/try/call', { ref: newRef(), phone, event: 'start', missed: true }); setTimeout(() => { setR(x); setBusy(false); }, 700); } catch (e) { oops(e); setBusy(false); } };
+  const say = { again: T('This phone called a moment ago. It gets only one message.'), landline: T('A landline has no WhatsApp. The front desk sees it under Calls.'), off: T('Phone booking is off. Switch it on in Settings, Booking.'), hidden: T('This phone number is not complete') }[r?.state];
+  return html`<div class="ogrid"><section class="card" style="display:grid;gap:14px;align-content:start"><button type="button" class="btn" style="min-height:64px;font-size:18px" disabled=${busy} onClick=${go}><${Icon} n="phone"/>${busy ? T('Ringing') : T('Give a missed call')}</button>${say && html`<p class="box">${say}</p>`}${r?.message && r.state !== 'again' && html`<p class="mut">${r.state === 'has' ? T('This phone already has a token, so the token comes again:') : T('This comes on WhatsApp:')}</p><${Sent} text=${r.message}/>`}</section>
+    <section class="card"><h2 style="margin-bottom:8px">${T('How a missed call works')}</h2><p class="mut" style="font-size:16px">${T('The patient calls and nobody has to pick up. The booking link comes on WhatsApp. It already knows the phone number, so the patient writes only the name and age.')}</p><p class="mut" style="font-size:16px;margin-top:10px">${T('Open the link from the message to try it like a patient.')}</p></section></div>`;
+}
+
 function Call({ phone }) {
-  const [on, setOn] = useState(false), [log, setLog] = useState([]), [t, setT] = useState(''), [ear, setEar] = useState(false), lang = useRef('en'), box = useRef();
+  const [on, setOn] = useState(false), [log, setLog] = useState([]), [t, setT] = useState(''), [ear, setEar] = useState(false), [msg, setMsg] = useState(null), lang = useRef('en'), box = useRef(), ref = useRef('');
   const Hear = window.SpeechRecognition || window.webkitSpeechRecognition;
-  useEffect(() => { box.current?.scrollTo(0, 1e6); }, [log]);
-  useEffect(() => () => speechSynthesis?.cancel(), []);
-  const speak = (texts, l) => { speechSynthesis?.cancel(); texts.forEach((x) => { const c = /[\u0B80-\u0BFF]/.test(x) ? 'ta' : /[\u0C00-\u0C7F]/.test(x) ? 'te' : l === 'en' ? 'en' : 'en', v = speechSynthesis?.getVoices().find((y) => y.lang.replace('_', '-') === VOICE[c]) || (c === 'en' ? null : undefined); if (v === undefined) return; const u = new SpeechSynthesisUtterance(x.replace(/\n(\d)\. /g, '. $1, ')); if (v) u.voice = v; u.lang = VOICE[c]; u.rate = 0.95; speechSynthesis.speak(u); }); };
-  const send = async (text) => { if (text) setLog((x) => [...x, { me: 1, text }]); setT(''); try { const r = await post('/api/try/say', { phone, text, via: 'call' }); lang.current = r.lang; setLog((x) => [...x, ...r.replies.map((y) => ({ text: y }))]); speak(r.replies, r.lang); } catch (e) { oops(e); } };
-  const listen = () => { const h = new Hear(); h.lang = VOICE[lang.current]; h.onresult = (e) => send(e.results[0][0].transcript); h.onend = () => setEar(false); h.onerror = (e) => { setEar(false); if (e.error !== 'no-speech') toast(T('The microphone could not be used. Type instead.'), { bad: true }); }; speechSynthesis?.cancel(); setEar(true); h.start(); };
-  const end = () => { speechSynthesis?.cancel(); setOn(false); };
-  return html`<div class="ogrid"><section class="card" style="padding:12px"><div class="phone" ref=${box} role="log" aria-label=${T('Phone call')} style="background:#E1E9E5">${log.map((m, i) => html`<div class=${'bub' + (m.me ? ' me' : '')} key=${i}>${m.text}</div>`)}${!on && html`<button type="button" class="btn" style="margin:auto;min-height:64px;font-size:18px" onClick=${() => { setOn(true); setLog([]); send(''); }}><${Icon} n="phone"/>${T('Call the clinic')}</button>`}</div>
-      ${on && html`<div style="margin-top:10px" class="stack"><div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px">${[1, 2, 3, 4, 5, 6].map((n) => html`<button type="button" class="btn s" key=${n} style="font-size:20px" onClick=${() => send(String(n))}>${n}</button>`)}</div><form class="row" style="gap:8px" onSubmit=${(e) => { e.preventDefault(); if (t.trim()) send(t); }}><input class="in" value=${t} onInput=${(e) => setT(e.target.value)} placeholder=${T('Say it by typing')} aria-label=${T('Say it by typing')}/>${Hear && html`<button type="button" class="ar" aria-label=${T('Speak')} aria-pressed=${String(ear)} style=${ear ? 'background:var(--rd);color:#fff' : ''} onClick=${listen}><${Icon} n="mic"/></button>`}<button class="btn" aria-label=${T('Send')}><${Icon} n="send"/></button><button type="button" class="btn r" aria-label=${T('End the call')} onClick=${end}><${Icon} n="phone-off"/></button></form></div>`}</section>
-    <section class="card"><h2 style="margin-bottom:8px">${T('About this voice')}</h2><p class="mut" style="font-size:16px">${T('This is your browser’s own voice, only to try the conversation. On real calls a natural Indian voice will speak.')} ${langRows().length > 1 && T('Tamil and Telugu are read aloud only if this device has those voices.')}</p><p class="mut" style="font-size:16px;margin-top:10px">${T('If calls are switched off in Settings, it says so.')}</p></section></div>`;
+  useEffect(() => { box.current?.scrollTo(0, 1e6); }, [log, msg]);
+  useEffect(() => () => { speechSynthesis?.cancel(); if (ref.current) post('/api/try/call', { ref: ref.current, phone, event: 'end' }).catch(() => {}); }, []);
+  const speak = (texts) => { speechSynthesis?.cancel(); texts.forEach((x) => { const c = /[\u0B80-\u0BFF]/.test(x) ? 'ta' : /[\u0C00-\u0C7F]/.test(x) ? 'te' : 'en', v = speechSynthesis?.getVoices().find((y) => y.lang.replace('_', '-') === VOICE[c]) || (c === 'en' ? null : undefined); if (v === undefined) return; const u = new SpeechSynthesisUtterance(x.replace(/\n(\d)\. /g, '. $1, ')); if (v) u.voice = v; u.lang = VOICE[c]; u.rate = 0.95; speechSynthesis.speak(u); }); };
+  const send = async (event, text = '') => {
+    if (text) setLog((x) => [...x, { me: 1, text }]);
+    setT('');
+    try {
+      const r = await post('/api/try/call', { ref: ref.current, phone, event, text });
+      lang.current = r.lang; setLog((x) => [...x, ...r.say.map((y) => ({ text: y }))]); speak(r.say); if (r.message) setMsg(r.message);
+      if (r.action !== 'say') { ref.current = ''; setOn(false); }
+    } catch (e) { oops(e); }
+  };
+  const start = () => { ref.current = newRef(); setOn(true); setLog([]); setMsg(null); send('start'); };
+  const listen = () => { const h = new Hear(); h.lang = VOICE[lang.current]; h.onresult = (e) => send('heard', e.results[0][0].transcript); h.onend = () => setEar(false); h.onerror = (e) => { setEar(false); if (e.error !== 'no-speech') toast(T('The microphone could not be used. Type instead.'), { bad: true }); }; speechSynthesis?.cancel(); setEar(true); h.start(); };
+  return html`<div class="ogrid"><section class="card" style="padding:12px"><div class="phone" ref=${box} role="log" aria-label=${T('Phone call')} style="background:#E1E9E5">${log.map((m, i) => html`<div class=${'bub' + (m.me ? ' me' : '')} key=${i}>${m.text}</div>`)}${!on && msg && html`<p class="mut" style="text-align:center;margin:10px 0 4px">${T('This comes on WhatsApp:')}</p><${Sent} text=${msg}/>`}${!on && html`<button type="button" class="btn" style="margin:auto;min-height:64px;font-size:18px" onClick=${start}><${Icon} n="phone"/>${log.length ? T('Call again') : T('Call the clinic')}</button>`}</div>
+      ${on && html`<div style="margin-top:10px" class="stack"><form class="row" style="gap:8px" onSubmit=${(e) => { e.preventDefault(); if (t.trim()) send('heard', t.trim()); }}><input class="in" value=${t} onInput=${(e) => setT(e.target.value)} placeholder=${T('Say it by typing')} aria-label=${T('Say it by typing')}/>${Hear && html`<button type="button" class="ar" aria-label=${T('Speak')} aria-pressed=${String(ear)} style=${ear ? 'background:var(--rd);color:#fff' : ''} onClick=${listen}><${Icon} n="mic"/></button>`}<button class="btn" aria-label=${T('Send')}><${Icon} n="send"/></button><button type="button" class="btn r" aria-label=${T('End the call')} onClick=${() => send('end')}><${Icon} n="phone-off"/></button></form>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px" role="group" aria-label=${T('Keys of the phone')}>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map((n) => html`<button type="button" class="btn s" key=${n} style="font-size:20px" onClick=${() => setT((x) => (/^\d*$/.test(x) ? x + n : String(n)))}>${n}</button>`)}</div></div>`}</section>
+    <section class="card"><h2 style="margin-bottom:8px">${T('What the assistant does')}</h2><ul class="mut" style="font-size:16px;margin:0;padding-left:20px;display:grid;gap:8px"><li>${T('It asks the name, then the age, and reads both back.')}</li><li>${T('It gives the token and sends it on WhatsApp.')}</li><li>${T('Press 0, or say “front desk”, and the front desk calls back.')}</li><li>${T('Hang up in the middle, and the booking link comes on WhatsApp.')}</li></ul><p class="mut" style="font-size:16px;margin-top:14px">${T('This is your browser’s own voice, only to try the conversation. On real calls a natural Indian voice will speak.')} ${langRows().length > 1 && T('Tamil and Telugu are read aloud only if this device has those voices.')}</p></section></div>`;
 }
 
 function Rush() {

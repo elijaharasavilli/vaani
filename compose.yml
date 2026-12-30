@@ -5,10 +5,12 @@ services:
     restart: unless-stopped
     environment:
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:?write your https address in .env}
+      APP_PHONE: ${APP_PHONE:-}
       APP_MESSAGE_MODE: ${APP_MESSAGE_MODE:-test}
       APP_WA_TOKEN: ${APP_WA_TOKEN:-}
       APP_WA_SECRET: ${APP_WA_SECRET:-}
       APP_WA_VERIFY: ${APP_WA_VERIFY:-}
+      APP_CALL_SECRET: ${APP_CALL_SECRET:-}
       APP_BACKUP_DIR: /backup
     volumes: ["data:/data", "${APP_BACKUP_PLACE:?write a folder on another disk in .env}:/backup"]
     expose: ["8000"]

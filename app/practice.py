@@ -34,7 +34,7 @@ def start(w: Me):
     c.booking.paused, c.booking.most, c.booking.keep_walkin, c.booking.open_days_before = False, max(60, c.booking.most), min(5, c.booking.keep_walkin), 0
     c.booking.open_time, c.screen.report_time = "00:00", None
     copy = Clinic(username=f"practice-{secrets.token_hex(8)}", password=security.hide(secrets.token_urlsafe(24)), name=w.clinic.name, names=w.clinic.names or {},
-                  area=w.clinic.area, settings=c.model_dump(mode="json"), plan={}, created=w.now, kind="practice", parent=w.clinic.id, ends=w.now + timedelta(hours=HOURS), active=True)
+                  area=w.clinic.area, settings=c.model_dump(mode="json"), plan={"tier": (w.clinic.plan or {}).get("tier", "normal"), "calls_most": None}, created=w.now, kind="practice", parent=w.clinic.id, ends=w.now + timedelta(hours=HOURS), active=True)
     w.s.add(copy)
     w.s.flush()
     if w.clinic.logo:

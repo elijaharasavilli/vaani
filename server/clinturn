@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# One command for everything on the server. Try: sudo clinturn
+set -euo pipefail
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+APP=/opt/clinturn DATA=/var/lib/clinturn ENV=/etc/clinturn.env PY=/opt/clinturn/venv/bin/python
+run() { ( for v in $(compgen -e); do case "$v" in PATH|LANG) ;; *) unset "$v" 2>/dev/null || true;; esac; done
+  set -a; . "$ENV"; set +a; cd "$APP/current" && setpriv --reuid=clinturn --regid=clinturn --init-groups env HOME="$DATA" "$PY" -m "$@" ); }
+healthy() { for _ in $(seq 1 "${1:-20}"); do curl -fsS --max-time 3 http://127.0.0.1:8000/healthz >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+put() { # name value: changes one line of the settings, the value may hold any sign
+  python3 - "$ENV" "$1" "$2" <<'X'
+import os, shlex, sys
+path, name, value = sys.argv[1:]
+rows = [r for r in open(path).read().splitlines() if not r.startswith(name + "=")] + [f"{name}={shlex.quote(value)}"]
+with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    f.write("\n".join(rows) + "\n")
+os.replace(path + ".new", path)
+X
+}
+unpack() { # folder: copies the code and installs what it needs, prints the new folder
+  local v to; v="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$1/app/__init__.py")"; to="$APP/releases/$v-$(date +%Y%m%d%H%M%S)"
+  mkdir -p "$to"; cp -r "$1/app" "$1/server" "$1/requirements.txt" "$to/"; chmod -R a+rX "$to"
+  [ -x "$PY" ] || python3 -m venv "$APP/venv" >&2
+  "$PY" -m pip install -q --disable-pip-version-check -r "$to/requirements.txt" >&2
+  echo "$to"
+}
+switch() { ln -sfn "$1" "$APP/current.new" && mv -T "$APP/current.new" "$APP/current" && systemctl restart clinturn && healthy; }
+web() {
+  local names; names="$(sed 's#^#https://#' "$APP/addresses" | paste -sd, | sed 's/,/, /g')"
+  [ -e /etc/caddy/Caddyfile ] && ! grep -q 'Made by clinturn' /etc/caddy/Caddyfile && cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before
+  cat > /etc/caddy/Caddyfile <<X
+# Made by clinturn. Change the address with: sudo clinturn address NEW
+$names {
+	@pages not path /api/*
+	encode @pages gzip
+	reverse_proxy 127.0.0.1:8000 {
+		flush_interval -1
+	}
+}
+X
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || { echo "The web address does not look right"; exit 1; }
+  systemctl enable --quiet caddy; systemctl reload-or-restart caddy
+}
+address() { # the old addresses keep working, printed QR codes too
+  [[ "$1" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "Write only the address, like clinturn.com"; exit 1; }
+  { echo "$1"; grep -vxF "$1" "$APP/addresses" || true; } > "$APP/addresses.new"; mv "$APP/addresses.new" "$APP/addresses"
+  put APP_PUBLIC_URL "https://$1"
+}
+case "${1:-help}" in
+  status)
+    systemctl is-active --quiet clinturn && healthy 3 && echo "The app runs: $(curl -fsS http://127.0.0.1:8000/healthz)" || echo "THE APP DOES NOT RUN. Look: sudo clinturn logs"
+    echo "Address:  $(sed -n 's/^APP_PUBLIC_URL=//p' "$ENV" | tr -d "'\"")"
+    echo "Messages: $(sed -n 's/^APP_MESSAGE_MODE=//p' "$ENV" | tr -d "'\"")"
+    echo "Backup:   $(ls -1t "$DATA"/backups/*.vbk 2>/dev/null | head -n 1 | xargs -r basename || echo none yet)   Telegram: $(grep -q '^APP_TELEGRAM_CHAT=.' "$ENV" && echo yes || echo 'NOT SET UP')"
+    df -h --output=avail,pcent "$DATA" | tail -n 1 | awk '{print "Disk:     " $1 " free, " $2 " used"}'; free -m | awk '/Mem/{print "Memory:   " $7 " MB free of " $2}';;
+  logs) journalctl -u clinturn -n "${2:-60}" --no-pager;;
+  restart) systemctl restart clinturn; healthy && echo "It runs again.";;
+  update)
+    [ -f "${2:-}" ] || { echo "Use: sudo clinturn update clinturn-1.6.0.zip"; exit 1; }
+    T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; python3 -m zipfile -e "$2" "$T"; SRC="$(dirname "$(dirname "$(find "$T" -maxdepth 3 -path '*/app/__init__.py' | head -n 1)")")"
+    [ -f "$SRC/server/clinturn" ] || { echo "This zip is not the clinic app"; exit 1; }
+    echo "Backup first."; run app.backup now >/dev/null
+    OLD="$(readlink -f "$APP/current")"; NEW="$(unpack "$SRC")"
+    if switch "$NEW"; then
+      install -m 755 "$NEW/server/clinturn" /usr/local/bin/clinturn; cp "$NEW"/server/units/* /etc/systemd/system/; systemctl daemon-reload
+      ls -1dt "$APP"/releases/*/ | tail -n +4 | xargs -r rm -rf; echo "Updated. $(curl -fsS http://127.0.0.1:8000/healthz)"
+    else
+      switch "$OLD" && echo "The new version did not start, so the old one runs again. Look: sudo clinturn logs"; exit 1
+    fi;;
+  address) [ -n "${2:-}" ] || { echo "Use: sudo clinturn address clinturn.com"; exit 1; }; address "$2"; web; systemctl restart clinturn; healthy; echo "The app answers on: $(paste -sd' ' "$APP/addresses")";;
+  password) echo "New password for elijah: $(run app.tool password elijah)";;
+  telegram)
+    echo "1. In Telegram write to @BotFather: /newbot, and follow it. 2. Send any message to your new bot. 3. Paste the token here (it stays hidden)."
+    read -rsp "Token: " T; echo; put APP_TELEGRAM_TOKEN "$T"; C="$(run app.offsite chat 2>/dev/null || true)"
+    [ -n "$C" ] || { echo "The bot has no message from you yet, or the token is wrong. Send it a message and try again."; exit 1; }
+    put APP_TELEGRAM_CHAT "$C"; run app.offsite say "Hello Elijah. Backups and alarms will come here." && echo "Look at your Telegram.";;
+  backup) run app.offsite;;
+  key) echo "Write this on paper and keep it at home. Without it no backup can be opened:"; run app.backup key;;
+  restore)
+    [ -d "${2:-}" ] || { echo "Use: sudo clinturn restore FOLDER   (put the .vbk file and the photo zips into the folder)"; exit 1; }
+    [ ! -e "$DATA/clinic.db" ] || [ "$(run app.tool empty)" = yes ] || { echo "This server already has data in $DATA. Restore only on a new server, before you use it: see server/README.md."; exit 1; }
+    T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; cp -r "$2"/. "$T"; for z in "$T"/clinic-photos-*.zip; do [ -e "$z" ] && python3 -m zipfile -e "$z" "$T"; done
+    for p in "$T"/*.vbk.001; do [ -e "$p" ] && cat "${p%.001}".??? > "${p%.001}"; done
+    read -rsp "The key from your paper: " K; echo; umask 077; printf %s "$K" > "$DATA/secret.key"; chown -R clinturn "$T" "$DATA"; systemctl stop clinturn; rm -f "$DATA"/clinic.db*
+    run app.backup restore "$T" || { echo "Nothing was put back. Is the key exactly as on the paper? Run the same line again."; exit 1; }
+    systemctl start clinturn && healthy && echo "Ready.";;
+  set) [[ "${2:-}" =~ ^[A-Z_]+$ ]] || { echo "Use: sudo clinturn set WA_TOKEN"; exit 1; }; read -rsp "$2 (it stays hidden): " V; echo; put "APP_$2" "$V"; systemctl restart clinturn; healthy && echo "Saved.";;
+  check) # every 5 minutes, by the timer. One alarm when it stops, one line when it is back
+    F="$APP/down"
+    if healthy 8; then [ -e "$F" ] && { rm -f "$F"; run app.offsite say "The app is back." || true; }; exit 0; fi
+    systemctl restart clinturn || true
+    if healthy 25; then run app.offsite say "The app stopped, and was started again by itself." || true
+    elif [ ! -e "$F" ]; then touch "$F"; run app.offsite say "THE APP IS DOWN. Look: sudo clinturn logs" || true; fi
+    [ "$(df --output=pcent "$DATA" | tail -n 1 | tr -dc 0-9)" -lt 90 ] || run app.offsite say "The disk is almost full." || true;;
+  _unpack) unpack "$2";;
+  _switch) switch "$2" || { echo "The app did not start:"; journalctl -u clinturn -n 30 --no-pager; exit 1; };;
+  _password) run app.tool password "$2";;
+  _address) address "$2";;
+  _web) web;;
+  *) cat <<'X'
+sudo clinturn status              does it run, is there a backup
+sudo clinturn logs                the last lines
+sudo clinturn restart
+sudo clinturn update FILE.zip     backup, new version, and back to the old one when it does not start
+sudo clinturn address NAME        your own web address. The old one keeps working
+sudo clinturn telegram            nightly backup and alarms to your Telegram
+sudo clinturn backup              a backup now
+sudo clinturn key                 the key of the backups, for your paper
+sudo clinturn password            a new password for the All clinics page
+sudo clinturn set WA_TOKEN        a secret setting, for WhatsApp later
+sudo clinturn restore FOLDER      on a new server
+X
+  ;;
+esac

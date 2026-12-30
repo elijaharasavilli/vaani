@@ -26,6 +26,7 @@ BACKUP_DIR = Path(_second) if _second else None       # another drive or a synce
 MESSAGE_MODE = env("MESSAGE_MODE", "test")
 # The demo shows codes on the screen, because no real message goes out. Never switch it on for a real clinic.
 DEMO = env("DEMO") == "1"
+CALL_SECRET = env("CALL_SECRET")       # signs what the bridge of the phone company sends to /hook/call. Empty: the door is shut
 WA_TOKEN = env("WA_TOKEN")             # WhatsApp Cloud API, only used when MESSAGE_MODE is "live"
 WA_SECRET = env("WA_SECRET")
 WA_VERIFY = env("WA_VERIFY")

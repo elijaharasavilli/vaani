@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, brand, config, db, jobs
 from .admin import admin
 from .api import api
+from .calls import calls, door
 from .camera import camera
 from .owner import owner, phone_api
 from .practice import practice
@@ -36,7 +37,7 @@ async def life(_: FastAPI):
 
 
 app = FastAPI(title=brand.NAME, version=__version__, lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-for part in (api, room, tv, records, owner, phone_api, open_api, camera, practice, admin, hook):
+for part in (calls, door, api, room, tv, records, owner, phone_api, open_api, camera, practice, admin, hook):
     app.include_router(part)
 
 
