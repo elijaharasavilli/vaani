@@ -3,9 +3,9 @@ import json
 import re
 from pathlib import Path
 
-JS = Path(__file__).parent.parent / "vaani/static/js"
+JS = Path(__file__).parent.parent / "app/static/js"
 WORDS = json.loads(re.search(r"= (\{.*\});", (JS / "words.js").read_text(encoding="utf-8"), re.S)[1])
-DAILY = ("app", "core", "desk", "doctor", "signin", "report", "scan", "cam", "rooms", "join")
+DAILY = ("app", "core", "desk", "doctor", "signin", "report", "scan", "cam", "rooms", "join", "practice")
 CALL = re.compile(r"\bT\((?:'((?:[^'\\\n]|\\.)*)'|[^')\n]{0,60}\? ?'((?:[^'\\\n]|\\.)*)' : '((?:[^'\\\n]|\\.)*)')")
 
 
@@ -32,7 +32,7 @@ def test_translations_are_clean():
 
 
 def test_no_word_mixes_tamil_and_telugu():
-    root = Path(__file__).parent.parent / "vaani"
+    root = Path(__file__).parent.parent / "app"
     for f in (JS / "patient.js", JS / "tv.js", JS / "owner.js", root / "chat.py", root / "messages.py"):
         for w in re.findall("[\u0B80-\u0C7F\u200c]+", f.read_text(encoding="utf-8")):
             assert not (re.search("[\u0B80-\u0BFF]", w) and re.search("[\u0C00-\u0C7F]", w)), (f.name, w)

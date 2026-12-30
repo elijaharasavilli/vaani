@@ -1,4 +1,4 @@
-"""Starts Vaani on this computer. Try it with: python start.py demo"""
+"""Starts the clinic app on this computer. Try it with: python start.py demo"""
 from __future__ import annotations
 
 import os
@@ -24,7 +24,7 @@ def my_address() -> str:
 
 def fresh_demo() -> None:
     """The sample patients belong to today, so an old demo is replaced by a new one."""
-    folder = os.environ["VAANI_DATA"]
+    folder = os.environ["APP_DATA"]
     mark = os.path.join(folder, "demo.txt")
     old = os.path.exists(mark) and time.time() - os.path.getmtime(mark) > 2 * 3600
     if old:
@@ -40,22 +40,23 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8000"))
     here = f"http://{my_address()}:{port}"
     if demo:
-        os.environ.setdefault("VAANI_DEMO", "1")
-        os.environ.setdefault("VAANI_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo-data"))
-        os.environ.setdefault("VAANI_PUBLIC_URL", here)
+        os.environ.setdefault("APP_DEMO", "1")
+        os.environ.setdefault("APP_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "demo-data"))
+        os.environ.setdefault("APP_PUBLIC_URL", here)
         fresh_demo()
         clock = next((x for x in sys.argv[1:] if ":" in x), None)
         if clock:                       # "demo 18:30" shows the clinic as if it were 6:30 PM now
             now, (h, m) = datetime.now(ZoneInfo("Asia/Kolkata")), map(int, clock.split(":"))
-            os.environ["VAANI_CLOCK_SHIFT"] = str(h * 60 + m - now.hour * 60 - now.minute)
+            os.environ["APP_CLOCK_SHIFT"] = str(h * 60 + m - now.hour * 60 - now.minute)
     import uvicorn
 
-    from vaani import admin, db
+    from app import admin, brand, db
     db.setup()
     if demo:
-        from vaani import demo as sample
+        from app import demo as sample
         sample.seed()
-        admin.make("elijah", "vaani-demo-boss")
-        print(f"\n  On this laptop:   http://localhost:{port}/app\n  All clinics:      http://localhost:{port}/admin   (elijah, vaani-demo-boss)"
+        admin.make("elijah", "all-clinics-1")
+        print(f"\n  {brand.NAME}\n  On this laptop:   http://localhost:{port}/app\n  All clinics:      http://localhost:{port}/admin   (elijah, all-clinics-1)"
               f"\n  Home page:        http://localhost:{port}\n  On a phone, same Wi-Fi:  {here}/app\n\n  Keep this window open. To stop, press Ctrl and C.\n")
-    uvicorn.run("vaani.main:app", host="0.0.0.0", port=port, log_level="warning", proxy_headers=True)
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port, log_level="warning", proxy_headers=True,
+                timeout_graceful_shutdown=2)     # open screens keep a line to the app, do not wait for them

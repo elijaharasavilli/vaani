@@ -1,6 +1,6 @@
 import random
 
-from vaani.line import LATE, ONTIME, Waiting, order, speed
+from app.line import LATE, ONTIME, Waiting, order, speed
 
 
 def nums(waiting, *a, **k):

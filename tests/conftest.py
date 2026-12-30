@@ -1,8 +1,8 @@
 import os
 import tempfile
 
-os.environ["VAANI_DATA"] = tempfile.mkdtemp(prefix="vaani-test-")
-os.environ.pop("VAANI_PUBLIC_URL", None)
+os.environ["APP_DATA"] = tempfile.mkdtemp(prefix="vaani-test-")
+os.environ.pop("APP_PUBLIC_URL", None)
 
 from datetime import date, datetime  # noqa: E402
 
@@ -10,10 +10,10 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from vaani import clock, db, security  # noqa: E402
-from vaani.main import app  # noqa: E402
-from vaani.models import Base, Clinic, Person  # noqa: E402
-from vaani.settings import ClinicSettings, DoctorSettings, Session  # noqa: E402
+from app import clock, db, security  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Base, Clinic, Person  # noqa: E402
+from app.settings import ClinicSettings, DoctorSettings, Session  # noqa: E402
 
 DAY = date(2027, 1, 5)                  # a Tuesday
 PIN = security.hide("2580")
@@ -59,7 +59,7 @@ class Screen:
     """A laptop signed in to a clinic, and unlocked by one person."""
 
     def __init__(self, clinic: str, person: int | None):
-        self.c = TestClient(app, headers={"X-Vaani": "1"})
+        self.c = TestClient(app, headers={"X-App": "1"})
         assert self.c.post("/api/clinic/login", json={"username": clinic, "password": "open-sesame-9", "device": "test"}).status_code == 200
         if person:
             r = self.c.post("/api/pin", json={"person": person, "pin": "2580"})

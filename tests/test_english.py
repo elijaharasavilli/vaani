@@ -5,9 +5,9 @@ from conftest import DAY
 from sqlalchemy import select
 from test_more import change, hear, rows
 
-from vaani import db, service
-from vaani.models import Clinic, Message, Patient, Person
-from vaani.settings import ClinicSettings
+from app import db, service
+from app.models import Clinic, Message, Patient, Person
+from app.settings import ClinicSettings
 
 INDIAN = re.compile("[\u0B80-\u0C7F]")
 

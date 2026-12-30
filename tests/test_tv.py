@@ -4,8 +4,8 @@ from conftest import Screen, at
 from pydantic import ValidationError
 from test_app import book, change
 
-from vaani.saying import in_english
-from vaani.settings import ClinicSettings
+from app.saying import in_english
+from app.settings import ClinicSettings
 
 
 @pytest.mark.parametrize("name, sound", [

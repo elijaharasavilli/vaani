@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from test_app import book, change, photo_bytes
 
-from vaani import admin, chat, config, db, jobs, service, whatsapp
-from vaani.main import app
-from vaani.models import Clinic, Message, Patient, Person, Slip, Visit, Waiting
+from app import admin, chat, config, db, jobs, service, whatsapp
+from app.main import app
+from app.models import Clinic, Message, Patient, Person, Slip, Visit, Waiting
 
 
 def hear(ids, phone, *texts, via="whatsapp", file=None):
@@ -168,12 +168,12 @@ def test_whatsapp_door(clinic, monkeypatch):
     with db.work() as s:
         s.add(Message(clinic_id=clinic["one"], phone="9840012345", kind="reminder", text="Hello\nthere", state="waiting", at=service.now_at(s.get(Clinic, clinic["one"]))))
     whatsapp.send_waiting(client)
-    assert sent[-1][1]["type"] == "template" and sent[-1][1]["template"]["name"] == "vaani_reminder"
+    assert sent[-1][1]["type"] == "template" and sent[-1][1]["template"]["name"] == "clinic_reminder"
 
 
 # ---------------------------------------------------------------- online booking
 def web():
-    return TestClient(app, headers={"X-Vaani": "1"})
+    return TestClient(app, headers={"X-App": "1"})
 
 
 def clinic_code(ids):
@@ -432,7 +432,7 @@ def test_print_check(clinic, screens):
     assert d.get("/api/desk")["check"] == {"due": False, "ok": False}
 
 
-# ---------------------------------------------------------------- Vaani's own page
+# ---------------------------------------------------------------- the All clinics page
 @pytest.fixture
 def boss(clinic):
     admin.make("elijah", "a-very-long-password")

@@ -4,9 +4,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from test_app import book, change
 
-from vaani import db
-from vaani.main import app
-from vaani.models import Device, Visit
+from app import db
+from app.main import app
+from app.models import Device, Visit
 
 
 def tv(room=0):
@@ -143,7 +143,7 @@ def test_a_doctor_has_only_the_own_room(clinic, screens):
 
 # ---------------------------------------------------------------- a TV with a code
 def test_a_tv_joins_with_a_code_and_can_only_show_the_waiting_room(clinic, screens):
-    t = TestClient(app, headers={"X-Vaani": "1"})
+    t = TestClient(app, headers={"X-App": "1"})
     x = t.post("/api/tv/code").json()
     assert t.post("/api/tv/wait", json={"key": x["key"]}).json() == {"ok": False}
     screens["desk"].post("/api/tv/join", {"code": "000 00"}, code=404)
@@ -157,7 +157,7 @@ def test_a_tv_joins_with_a_code_and_can_only_show_the_waiting_room(clinic, scree
         assert t.get(url).status_code == 403, url
     assert t.post("/api/pin", json={"person": clinic["one.Desk"], "pin": "2580"}).status_code == 403
     assert t.post("/api/clinic/login", json={"username": "one", "password": "x"}).status_code == 401
-    assert TestClient(app, headers={"X-Vaani": "1"}).post("/api/tv/wait", json={"key": x["key"]}).status_code == 410     # used once
+    assert TestClient(app, headers={"X-App": "1"}).post("/api/tv/wait", json={"key": x["key"]}).status_code == 410     # used once
     screens["desk"].post("/api/tv/join", {"code": x["code"]}, code=404)
     with db.work() as s:
         d = s.scalar(select(Device).where(Device.only == "tv"))
@@ -237,7 +237,7 @@ def test_the_browser_has_the_same_sentences():
     import re
     from pathlib import Path
 
-    from vaani.settings import TV_WORDS
-    js = (Path(__file__).parent.parent / "vaani/static/js/say.js").read_text(encoding="utf-8")
+    from app.settings import TV_WORDS
+    js = (Path(__file__).parent.parent / "app/static/js/say.js").read_text(encoding="utf-8")
     en = re.search(r"en: \{(.*?) \},\n", js)[1]
     assert dict(re.findall(r"(\w+): '([^']*)'", en)) == TV_WORDS, json.dumps(TV_WORDS)

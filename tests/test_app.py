@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 from sqlalchemy import select
 
-from vaani import db, service
-from vaani.main import app
-from vaani.models import Clinic, Message, Person, Slip, Visit
-from vaani.settings import ClinicSettings
+from app import db, service
+from app.main import app
+from app.models import Clinic, Message, Person, Slip, Visit
+from app.settings import ClinicSettings
 
 
 def book(ids, n, source="whatsapp", doctor="one.Dr. A", session="m", phone=None, day=DAY, name=None):
@@ -156,28 +156,28 @@ def test_doctors_page_is_private(clinic, screens):
 
 
 def doors():
-    from vaani.admin import admin
-    from vaani.api import api
-    from vaani.camera import camera
-    from vaani.owner import owner
-    from vaani.records import records
+    from app.admin import admin
+    from app.api import api
+    from app.camera import camera
+    from app.owner import owner
+    from app.records import records
     out = [(m, r.path) for part in (api, records, owner, camera, admin) for r in part.routes for m in r.methods if m != "HEAD"]
     assert len(out) > 60                                    # the list is real, this test once checked nothing
     return out
 
 
 ANY = {"person": 1, "pin": "1", "old": "1", "new": "1", "on": True, "minutes": 1, "day": "2027-01-05", "code": "x", "fee": 1, "paid_by": "upi",
-       "settings": {}, "doctor": 1, "session": "m", "name": "xx", "username": "abcd", "phone": "9840012345", "design": None, "arrived": [], "ok": True, "yes": True, "visit": None, "steps": []}
+       "settings": {}, "doctor": 1, "session": "m", "name": "xx", "username": "abcd", "phone": "9840012345", "design": None, "arrived": [], "ok": True, "yes": True, "visit": None, "steps": [], "ids": [1], "stars": 5}
 
 
 def test_every_door_needs_a_login(clinic):
-    c = TestClient(app, headers={"X-Vaani": "1"})
+    c = TestClient(app, headers={"X-App": "1"})
     free = {"/api/clinic/login", "/api/admin/login"}
     for m, path in doors():
         if path in free:
             continue
         url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{cid}", "1").replace("{doctor}", "0")
-        if "photo" in url or "papers" in url or "reference" in url and m == "POST":
+        if "photo" in url or "papers" in url or ("reference" in url or "logo" in url) and m == "POST":
             got = c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
             got = c.request(m, url, params={"phone": "1"}, json=None if m == "GET" else ANY)
@@ -191,7 +191,7 @@ def test_a_locked_screen_opens_nothing(clinic):
         if path in open_ok or path.startswith("/api/admin"):
             continue
         url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{doctor}", "0")
-        if "photo" in url or "papers" in url or "reference" in url and m == "POST":
+        if "photo" in url or "papers" in url or ("reference" in url or "logo" in url) and m == "POST":
             got = s.c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
             got = s.c.request(m, url, params={"phone": "1"}, json=None if m == "GET" else ANY)
@@ -200,7 +200,7 @@ def test_a_locked_screen_opens_nothing(clinic):
 
 def test_other_websites_cannot_press_buttons(clinic, screens):
     c = screens["desk"].c
-    assert c.post("/api/lock", headers={"X-Vaani": ""}).status_code == 403
+    assert c.post("/api/lock", headers={"X-App": ""}).status_code == 403
 
 
 def test_pin_locks_and_screen_locks_by_itself(clinic, screens):
@@ -257,7 +257,7 @@ def test_photos_lose_their_location_and_bad_files_are_refused(clinic, screens):
     ex[0x0112] = 6                                          # the phone was held sideways
     r = desk.post(f"/api/visit/{v}/photo", files={"file": ("x.jpg", photo_bytes(exif=ex), "image/jpeg")}, data={"kind": "old"})
     with db.work() as s:
-        from vaani import config, photos
+        from app import config, photos
         path = config.FILES / s.get(Slip, r["id"]).file
     assert path.read_bytes().startswith(b"VAANI1") and b"SecretPhone" not in photos.read(path.relative_to(config.FILES).as_posix())
     assert Image.open(io.BytesIO(photos.read(path.relative_to(config.FILES).as_posix()))).size == (1600, 1200)
@@ -392,12 +392,12 @@ def test_come_now_goes_once_and_to_the_right_people(clinic, screens):
 def test_demo_clinic_builds_at_any_hour(clinic, hour, monkeypatch):
     from datetime import datetime
 
-    from vaani import clock, demo
+    from app import clock, demo
     clock.fixed = None
     now = clock.now()
     monkeypatch.setattr(clock, "shift", datetime.combine(now.date(), datetime.strptime(hour, "%H:%M").time()) - now)
     demo.seed(quiet=True)
-    s = TestClient(app, headers={"X-Vaani": "1"})
+    s = TestClient(app, headers={"X-App": "1"})
     s.post("/api/clinic/login", json={"username": "malar-clinic", "password": "malar-demo-1"})
     people = {p["name"]: p["id"] for p in s.get("/api/me").json()["people"]}
     s.post("/api/pin", json={"person": people["Selvi"], "pin": "2580"})

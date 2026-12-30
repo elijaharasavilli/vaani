@@ -434,3 +434,11 @@ Fee, photo and next visit can be saved when the internet is back.|கட்ட�
 I’m back|நான் வந்துவிட்டேன்|నేను వచ్చాను
 Take a break|இடைவேளை எடு|విరామం తీసుకోండి
 This address works only on this computer. A TV needs the real web address.|இந்த முகவரி இந்தக் கணினியில் மட்டுமே வேலை செய்யும். TV-க்கு உண்மையான இணைய முகவரி தேவை.|ఈ అడ్రస్ ఈ కంప్యూటర్‌లో మాత్రమే పనిచేస్తుంది. TV కి అసలైన వెబ్ అడ్రస్ కావాలి.
+Practice|பயிற்சி|ప్రాక్టీస్
+Try everything with invented patients, in a new tab. The real queue, the TV and real patients are not touched.|கற்பனை நோயாளிகளுடன் எல்லாவற்றையும் புதிய தாவலில் முயற்சி செய்யுங்கள். உண்மையான வரிசை, TV, நோயாளிகள் எதுவும் மாறாது.|కల్పిత పేషెంట్లతో అన్నీ కొత్త ట్యాబ్‌లో ప్రయత్నించండి. అసలు క్యూ, TV, పేషెంట్లు ఏవీ మారవు.
+Start practice|பயிற்சியைத் தொடங்கு|ప్రాక్టీస్ మొదలుపెట్టండి
+Practice. Nobody here is real.|பயிற்சி. இங்கே யாரும் உண்மையானவர்கள் இல்லை.|ప్రాక్టీస్. ఇక్కడ ఎవరూ నిజమైనవారు కాదు.
+Be somebody else|வேறு ஒருவராக மாறு|వేరేవారిగా మారండి
+Practice TV|பயிற்சி TV|ప్రాక్టీస్ TV
+End practice|பயிற்சியை முடி|ప్రాక్టీస్ ముగించండి
+The practice is over|பயிற்சி முடிந்தது|ప్రాక్టీస్ ముగిసింది

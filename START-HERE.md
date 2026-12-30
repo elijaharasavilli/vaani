@@ -4,7 +4,7 @@ Do these steps once. In every step, run one line, wait until it finishes, then r
 
 ## 1. Unzip
 
-Unzip `vaani.zip`. You get a folder named `vaani-app`. Put it on the drive with free space.
+Unzip `clinlane-1.3.0.zip`. You get a folder named `clinlane`. Put it on the drive with free space.
 Open the folder, click the address bar at the top, type `powershell` and press Enter. A blue or black window opens, already inside the folder.
 
 ## 2. Check Python
@@ -41,7 +41,7 @@ Open this in Chrome: http://localhost:8000/app
 | Clinic username | `malar-clinic` |
 | Clinic password | `malar-demo-1` |
 | PIN for everybody in the demo | `2580` |
-| Your own page, http://localhost:8000/admin | `elijah` and `vaani-demo-boss` |
+| Your own page, http://localhost:8000/admin | `elijah` and `all-clinics-1` |
 
 To stop, press Ctrl and C in the window. To start again, use only step 4.
 The demo is made new when it is older than 2 hours, so nothing you type in the demo is kept.
@@ -80,7 +80,15 @@ Say this honestly if they ask: WhatsApp and phone calls are in test mode, they a
 
 Everything is in English. When a clinic wants Tamil or Telugu for its patients: Clinic owner > **Settings** > **Features** > **Languages for patients**. Then the poster, the booking page, the messages and the slip get that language too. The TV speaks English for now.
 
-## Try what is new in 1.2 (10 minutes)
+## Try what is new in 1.3 (10 minutes)
+
+1. **Add a clinic.** Open http://localhost:8000/admin, press **Add a clinic**. Five steps: name and logo, doctors, slip, timings, check. The right side shows their TV, slip and poster while you type.
+2. **Demo in one minute.** Same page, **Demos**. Type a doctor's clinic name, add the logo if you have it, press **Make the demo**. The whole app now carries that clinic's name, with invented patients. It deletes itself after 2 days.
+3. **Logo and colour.** Clinic owner > Settings > **Logo and colour**. The same place has the switch for the small "Runs on Clinlane" line.
+4. **Practice.** Front desk > Settings > **Start practice**. New staff can press everything. Nobody there is real and the real queue does not move.
+5. **Feedback.** Front desk: finish one patient. Open that patient's page and give stars. Only the clinic owner sees it: Today > **Feedback**.
+
+## What came in 1.2 (10 minutes)
 
 Open Chrome as Selvi (front desk). Open http://localhost:8000/tv in a **second window of the same Chrome** and press **Start the screen with sound**.
 
@@ -106,8 +114,9 @@ The voice comes from the computer that is joined to the TV. Clinic owner > **Set
 ## Updating to a new version
 
 1. Stop the demo with Ctrl and C. Copy the new files over this folder.
+   From 1.2 or older: also delete the old folder `vaani` inside it. The code is now in `app`. Do not delete `data`.
 2. `.venv\Scripts\python -m pip install -r requirements.txt`
-3. Start it again. The data of the old version is brought up to date by itself, and a copy is kept first.
+3. Start it again. The data of the old version is brought up to date by itself, and a copy is kept first. After the update to 1.3 every device signs in once more.
 
 ## Good to know
 

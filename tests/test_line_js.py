@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from vaani.line import LATE, ONTIME, Waiting, order
+from app.line import LATE, ONTIME, Waiting, order
 
-JS = Path(__file__).parent.parent / "vaani/static/js/line.js"
+JS = Path(__file__).parent.parent / "app/static/js/line.js"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs Node, only for this test")

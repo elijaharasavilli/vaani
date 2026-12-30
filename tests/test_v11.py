@@ -14,9 +14,9 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from test_app import book, change, photo_bytes
 from test_more import hear, rows
 
-from vaani import backup, config, db, jobs, photos, security, service, upgrade, vault
-from vaani.main import app
-from vaani.models import Chat, Clinic, Forget, Message, Patient, Person, Slip, Visit
+from app import backup, config, db, jobs, photos, security, service, upgrade, vault
+from app.main import app
+from app.models import Chat, Clinic, Forget, Message, Patient, Person, Slip, Visit
 
 
 def seen(clinic, screens, n=1, doctor="a", photo=True, finish=True, name="Mala", phone="9840012345"):
@@ -137,7 +137,7 @@ def test_permission_for_photos(clinic, screens):
 
 # ---------------------------------------------------------------- the phone as camera
 def phone(url):
-    return TestClient(app, headers={"X-Vaani": "1", "X-Cam": url.split("#")[1]})
+    return TestClient(app, headers={"X-App": "1", "X-Cam": url.split("#")[1]})
 
 
 def test_phone_camera(clinic, screens):
@@ -249,18 +249,18 @@ def test_backup_and_restore(clinic, screens, tmp_path, monkeypatch):
     second, empty = tmp_path / "usb", tmp_path / "new"
     monkeypatch.setattr(config, "BACKUP_DIR", second)
     assert backup.make(again=True)
-    assert b"Mala" not in next(second.glob("vaani-*.vbk")).read_bytes()
+    assert b"Mala" not in next(second.glob("clinic-*.vbk")).read_bytes()
     with db.work() as s:
         name = s.scalar(select(Slip.file))
         assert backup.state(s)["second"]
     monkeypatch.setattr(config, "DATA", empty)
     monkeypatch.setattr(config, "FILES", empty / "files")
-    monkeypatch.setenv("VAANI_SECRET", "wrong")
+    monkeypatch.setenv("APP_SECRET", "wrong")
     with pytest.raises(SystemExit, match="does not open"):
         backup.restore(second)
-    monkeypatch.setenv("VAANI_SECRET", (Path(db.engine.url.database).parent / "secret.key").read_text())
+    monkeypatch.setenv("APP_SECRET", (Path(db.engine.url.database).parent / "secret.key").read_text())
     assert "photos" in backup.restore(second)
-    con = create_engine(f"sqlite:///{empty / 'vaani.db'}").connect()
+    con = create_engine(f"sqlite:///{empty / 'clinic.db'}").connect()
     assert con.execute(text("select name from patients")).scalar() == "Mala" and photos.read(name)[:2] == b"\xff\xd8"
     con.close()
     with pytest.raises(SystemExit, match="already has data"):
@@ -286,9 +286,9 @@ def test_data_of_version_1_0_is_brought_up_to_date(tmp_path):
         z.extractall(tmp_path)
     code = """
 from sqlalchemy import select, text
-from vaani import config, db, photos, upgrade, vault
-from vaani.models import Patient, Slip, Clinic
-from vaani import service
+from app import config, db, photos, upgrade, vault
+from app.models import Patient, Slip, Clinic
+from app import service
 db.setup(); db.setup()
 with db.work() as s:
     n = len(list(s.scalars(select(Patient)))); x = s.scalar(select(Slip))
@@ -301,16 +301,16 @@ assert not list((config.DATA / 'backups').glob('*.db')) and len(list((config.DAT
 print('fine')
 """
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).parent.parent,
-                       env={**__import__("os").environ, "VAANI_DATA": str(tmp_path)})
+                       env={**__import__("os").environ, "APP_DATA": str(tmp_path)})
     assert "fine" in r.stdout, r.stderr
     (tmp_path / "secret.key").write_text("0" * 64)          # somebody lost the key
-    r = subprocess.run([sys.executable, "-c", "from vaani import db; db.setup()"], capture_output=True, text=True, cwd=Path(__file__).parent.parent,
-                       env={**__import__("os").environ, "VAANI_DATA": str(tmp_path)})
+    r = subprocess.run([sys.executable, "-c", "from app import db; db.setup()"], capture_output=True, text=True, cwd=Path(__file__).parent.parent,
+                       env={**__import__("os").environ, "APP_DATA": str(tmp_path)})
     assert r.returncode and "does not belong to this data" in r.stderr
 
 
 def test_every_new_column_can_be_added_later():
-    from vaani.models import Base
+    from app.models import Base
     for name in ("consent", "consent_at"):
         c = Base.metadata.tables["patients"].c[name]
         assert upgrade._default(c) in ("", " DEFAULT ''")
