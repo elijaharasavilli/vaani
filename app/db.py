@@ -29,6 +29,7 @@ def setup(url: str | None = None) -> None:
             # Take the write lock first, so two bookings can never read the same last token.
             con.exec_driver_sql("BEGIN IMMEDIATE")
     from . import upgrade
+    upgrade.check_key(engine)            # first: nothing may be locked with a wrong key
     upgrade.run(engine)
     upgrade.check_key(engine)
     Maker = sessionmaker(engine, expire_on_commit=False)

@@ -39,7 +39,7 @@ On the laptop, in PowerShell. Write your own key file name and IP number.
 mkdir $HOME\keys
 move $HOME\Downloads\ssh-key-*.key $HOME\keys\clinturn.key
 icacls $HOME\keys\clinturn.key /inheritance:r /grant:r "$($env:USERNAME):R"
-scp -i $HOME\keys\clinturn.key E:\Projects\clinturn-1.5.0.zip ubuntu@YOUR-IP:
+scp -i $HOME\keys\clinturn.key E:\Projects\clinturn-1.6.0.zip ubuntu@YOUR-IP:
 ssh -i $HOME\keys\clinturn.key ubuntu@YOUR-IP
 ```
 
@@ -48,7 +48,7 @@ The first time it asks "Are you sure": type `yes`. Now the lines are typed on th
 ## 5. Install
 
 ```
-python3 -m zipfile -e clinturn-1.5.0.zip .
+python3 -m zipfile -e clinturn-1.6.0.zip .
 sudo bash clinturn/server/install.sh
 ```
 
@@ -56,6 +56,8 @@ After a few minutes it shows the address, like `https://140-238-1-2.sslip.io`, a
 "Not open from outside yet" means that step 3 is missing.
 
 `sslip.io` is a free address made from the server's number. It is for demos. Do not print it on posters.
+
+Now open `https://YOUR-ADDRESS/admin`, sign in, and press **Set it up** for the second code. Then a stolen password alone opens nothing. In Oracle too: Profile > My profile > Security, switch on two step sign in.
 
 ## 6. Backup and alarms on your Telegram
 
@@ -67,6 +69,7 @@ sudo clinturn backup
 
 - `telegram` tells you what to do, and sends you a hello.
 - `key` shows the key of the backups. **Write it on paper.** Without it nobody can open a backup, not even you.
+- Alarms come there too: the app stopped, many wrong passwords, and each time somebody opens your All clinics page.
 - `backup` sends the first one now. After that it goes every night at 00:30. The files are locked before they leave the server.
 
 The server cannot tell you when it is dead itself. Make a free watch at a site like UptimeRobot: address `https://YOUR-ADDRESS/healthz`, every 5 minutes, email to you.
@@ -80,7 +83,7 @@ Open `https://YOUR-ADDRESS/admin` > **Demos** > type the clinic's name > **Make 
 | When | Type |
 |---|---|
 | Does it run? | `sudo clinturn status` |
-| New version | on the laptop: `scp` the zip as in step 4. On the server: `sudo clinturn update clinturn-1.6.0.zip`. It makes a backup first, and goes back to the old version when the new one does not start |
+| New version | on the laptop: `scp` the zip as in step 4. On the server: `sudo clinturn update clinturn-1.7.0.zip`. It makes a backup first, and goes back to the old version when the new one does not start |
 | You bought the .com | at the domain shop add an **A record**: name `@`, value your IP. Wait until `ping clinturn.com` shows the IP. Then `sudo clinturn address clinturn.com`. The old address keeps working |
 | Password forgotten | `sudo clinturn password` |
 | WhatsApp, when the account is ready | `sudo clinturn set WA_TOKEN`, then `set WA_SECRET`, `set WA_VERIFY`, and at the end `set MESSAGE_MODE` with the word `live` |

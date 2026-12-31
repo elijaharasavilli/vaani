@@ -148,7 +148,7 @@ def test_phone_camera(clinic, screens):
     c = phone(r["url"])
     desk.post("/api/camera/target", {"visit": second})
     got = c.get("/api/cam").json()
-    assert [x["id"] for x in got["rows"]] == [second, first] and "phone" not in str(got)
+    assert [x["id"] for x in got["rows"]] == [second, first] and "9840" not in str(got)
     assert desk.get("/api/camera") == {"on": True, "used": True}
     f = {"file": ("x.jpg", photo_bytes(), "image/jpeg")}
     assert c.post("/api/cam/photo", files=f, data={"visit": second}).json()["page"] == 1
@@ -261,7 +261,8 @@ def test_backup_and_restore(clinic, screens, tmp_path, monkeypatch):
     monkeypatch.setenv("APP_SECRET", (Path(db.engine.url.database).parent / "secret.key").read_text())
     assert "photos" in backup.restore(second)
     con = create_engine(f"sqlite:///{empty / 'clinic.db'}").connect()
-    assert con.execute(text("select name from patients")).scalar() == "Mala" and photos.read(name)[:2] == b"\xff\xd8"
+    kept = con.execute(text("select name from patients")).scalar()
+    assert "Mala" not in kept and vault.open_word(kept) == "Mala" and photos.read(name)[:2] == b"\xff\xd8"
     con.close()
     with pytest.raises(SystemExit, match="already has data"):
         backup.restore(second)

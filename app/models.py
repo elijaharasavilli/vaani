@@ -1,6 +1,7 @@
 """Tables. Every row that belongs to a clinic carries clinic_id, and every query must use it."""
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -16,12 +17,38 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
+from . import vault
 from .security import code as new_code
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class Locked(TypeDecorator):
+    """A patient's name, phone or words. Locked in the database file, readable in the app.
+    "=" works in a query. Searching for a part of it does not: read the rows and compare in Python."""
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else vault.lock_word(value)
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else vault.open_word(value)
+
+
+class LockedJson(TypeDecorator):
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return None if value is None else vault.lock_word(json.dumps(value, ensure_ascii=False))
+
+    def process_result_value(self, value, dialect):
+        return None if value is None else json.loads(vault.open_word(value))
 
 
 class Clinic(Base):
@@ -44,6 +71,7 @@ class Clinic(Base):
     kind: Mapped[str] = mapped_column(String(8), default="")     # empty: a real clinic. demo, practice: invented patients only, no message ever leaves
     parent: Mapped[int | None] = mapped_column(Integer)          # practice: the real clinic it copies
     ends: Mapped[datetime | None] = mapped_column(DateTime)      # demo and practice are deleted after this
+    main_id: Mapped[int | None] = mapped_column(Integer, index=True)      # a branch: its main clinic. See branches.py
 
 
 class Person(Base):
@@ -58,9 +86,10 @@ class Person(Base):
     reg_no: Mapped[str] = mapped_column(String(40), default="")
     room: Mapped[str] = mapped_column(String(20), default="")
     letter: Mapped[str] = mapped_column(String(2), default="")
-    phone: Mapped[str] = mapped_column(String(20), default="")
+    phone: Mapped[str] = mapped_column(Locked, default="")
     pin: Mapped[str | None] = mapped_column(String(200))
     start: Mapped[str | None] = mapped_column(String(200))       # one time code, used to choose the first PIN
+    same_id: Mapped[int | None] = mapped_column(Integer, index=True)      # the same doctor in two branches: both rows hold the first one's id
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     fails: Mapped[int] = mapped_column(Integer, default=0)
@@ -78,18 +107,19 @@ class Device(Base):
     seen: Mapped[datetime] = mapped_column(DateTime)
     keep: Mapped[bool] = mapped_column(Boolean, default=True)
     only: Mapped[str] = mapped_column(String(4), default="")     # "tv": joined with a code, may only show the waiting room
+    at_id: Mapped[int | None] = mapped_column(Integer)           # the owner or a doctor looks at another branch. Locking brings it home
 
 
 class Patient(Base):
     __tablename__ = "patients"
     id: Mapped[int] = mapped_column(primary_key=True)
     clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"))
-    phone: Mapped[str] = mapped_column(String(20), default="")
-    name: Mapped[str] = mapped_column(String(80))
+    phone: Mapped[str] = mapped_column(Locked, default="")
+    name: Mapped[str] = mapped_column(Locked)
     age: Mapped[int | None] = mapped_column(Integer)
     sex: Mapped[str] = mapped_column(String(1), default="")
     lang: Mapped[str] = mapped_column(String(2), default="ta")
-    allergy: Mapped[str] = mapped_column(String(200), default="")
+    allergy: Mapped[str] = mapped_column(Locked, default="")
     old_done: Mapped[bool] = mapped_column(Boolean, default=False)
     consent: Mapped[str] = mapped_column(String(3), default="")  # yes, no, or empty when nobody asked yet
     consent_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -129,8 +159,8 @@ class Visit(Base):
     calls: Mapped[int] = mapped_column(Integer, default=0)       # how often this patient went in
     due: Mapped[int] = mapped_column(Integer, default=0)         # a late patient goes in after so many calls of this session
     misses: Mapped[int] = mapped_column(Integer, default=0)      # called, but was not there
-    reason: Mapped[str] = mapped_column(String(300), default="")
-    marks: Mapped[list] = mapped_column(JSON, default=list)
+    reason: Mapped[str] = mapped_column(Locked, default="")
+    marks: Mapped[list] = mapped_column(LockedJson, default=list)
     booked_at: Mapped[datetime] = mapped_column(DateTime)
     come_at: Mapped[datetime] = mapped_column(DateTime)
     arrived_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -180,9 +210,9 @@ class Message(Base):
     clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
     patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients.id"))
     visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id"))
-    phone: Mapped[str] = mapped_column(String(20))
+    phone: Mapped[str] = mapped_column(Locked)
     kind: Mapped[str] = mapped_column(String(12))
-    text: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Locked)
     media: Mapped[str] = mapped_column(String(120), default="")
     state: Mapped[str] = mapped_column(String(8), default="waiting")   # test, waiting, sent, failed
     at: Mapped[datetime] = mapped_column(DateTime)
@@ -194,11 +224,11 @@ class Call(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
     ref: Mapped[str] = mapped_column(String(80))                 # the phone company's number of this call
-    phone: Mapped[str] = mapped_column(String(20), default="")
+    phone: Mapped[str] = mapped_column(Locked, default="")
     way: Mapped[str] = mapped_column(String(8))                  # missed, or talk: the assistant answered
     state: Mapped[str] = mapped_column(String(10), default="open")     # open, token, wait, link, has, again, person, urgent, landline, hidden, none
     visit_id: Mapped[int | None] = mapped_column(ForeignKey("visits.id"))
-    name: Mapped[str] = mapped_column(String(80), default="")
+    name: Mapped[str] = mapped_column(Locked, default="")
     check: Mapped[bool] = mapped_column(Boolean, default=False)  # the name or age was not understood well
     sent: Mapped[bool] = mapped_column(Boolean, default=False)   # a WhatsApp message went out for it
     done: Mapped[bool] = mapped_column(Boolean, default=False)   # the counter called back or looked at the name
@@ -229,7 +259,7 @@ class Feedback(Base):
     doctor_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
     visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id"), unique=True)
     stars: Mapped[int] = mapped_column(Integer)
-    text: Mapped[str] = mapped_column(String(500), default="")
+    text: Mapped[str] = mapped_column(Locked, default="")
     call: Mapped[bool] = mapped_column(Boolean, default=False)   # the patient allows a call, only then the owner sees the name
     seen: Mapped[bool] = mapped_column(Boolean, default=False)
     at: Mapped[datetime] = mapped_column(DateTime)
@@ -267,11 +297,11 @@ class Chat(Base):
     """Where one phone number is in its conversation."""
     __tablename__ = "chats"
     clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), primary_key=True)
-    phone: Mapped[str] = mapped_column(String(20), primary_key=True)
+    phone: Mapped[str] = mapped_column(Locked, primary_key=True)
     via: Mapped[str] = mapped_column(String(10), primary_key=True)      # whatsapp or call
     lang: Mapped[str] = mapped_column(String(2), default="")
     step: Mapped[str] = mapped_column(String(12), default="")
-    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    data: Mapped[dict] = mapped_column(LockedJson, default=dict)
     at: Mapped[datetime] = mapped_column(DateTime)
 
 
@@ -280,9 +310,9 @@ class Code(Base):
     __tablename__ = "codes"
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(8))                 # book, doctor
-    phone: Mapped[str] = mapped_column(String(20), index=True)
+    phone: Mapped[str] = mapped_column(Locked, index=True)
     hidden: Mapped[str] = mapped_column(String(200))
-    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    data: Mapped[dict] = mapped_column(LockedJson, default=dict)
     tries: Mapped[int] = mapped_column(Integer, default=0)
     ends: Mapped[datetime] = mapped_column(DateTime)
 
@@ -297,6 +327,9 @@ class Admin(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime)
     key: Mapped[str | None] = mapped_column(String(64))          # the browser that is signed in now
     key_ends: Mapped[datetime | None] = mapped_column(DateTime)
+    second: Mapped[str] = mapped_column(Locked, default="")      # the secret of the authenticator app. Empty: no second code
+    second_new: Mapped[str] = mapped_column(Locked, default="")  # shown as a QR, not confirmed yet
+    second_step: Mapped[int] = mapped_column(Integer, default=0)     # the last code that was used, so it works only once
 
 
 class Meta(Base):
@@ -317,6 +350,18 @@ class Camera(Base):
     target: Mapped[int | None] = mapped_column(Integer)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
     ends: Mapped[datetime] = mapped_column(DateTime)
+
+
+class PrintJob(Base):
+    """A slip that a staff phone wants from the printer of its laptop."""
+    __tablename__ = "print_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    visit_id: Mapped[int] = mapped_column(ForeignKey("visits.id"))
+    state: Mapped[str] = mapped_column(String(8), default="wait")     # ask: the laptop asks first. wait, printing, done, no
+    at: Mapped[datetime] = mapped_column(DateTime)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Forget(Base):

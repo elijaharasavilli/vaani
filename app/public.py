@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import secrets
-import time
-from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 
@@ -12,28 +10,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as Db
 
-from . import config, db, live, photos, security, service
+from . import config, db, guard, live, photos, security, service
 from .api import qr_svg, same_site
+from .guard import slow_down
 from .models import Clinic, Code, Feedback, Message, Person, Visit
 from .service import Problem
 from .settings import sessions_on
 
 open_api = APIRouter(prefix="/api/open", dependencies=[Depends(same_site)])
 FEEDBACK_DAYS = 14
-hits: dict[str, deque] = defaultdict(deque)
-
-
-def slow_down(request: Request, most: int, seconds: int, what: str) -> None:
-    """A clinic's whole waiting room can share one internet address, so the limit is generous."""
-    key, now = f"{what}:{request.client.host if request.client else ''}", time.monotonic()
-    q = hits[key]
-    while q and now - q[0] > seconds:
-        q.popleft()
-    if len(q) >= most:
-        raise Problem("Too many tries. Please wait a minute", 429)
-    q.append(now)
-    if len(hits) > 20000:
-        hits.clear()
+CODES_AN_HOUR = 200
 
 
 def clinic_by(s: Db, code: str) -> Clinic:
@@ -57,6 +43,7 @@ def clinic_page(code: str, c: str = ""):
         c, now = service.conf(clinic), service.now_at(clinic)
         caller = pass_of(s, clinic, link, now) if link else None
         out = {"name": clinic.name, "names": c.names(clinic.names), "langs": c.langs, "area": clinic.area, "look": service.look(clinic), "now": now.isoformat(), "doctors": [],
+               "branches": [{"code": b.code, "name": b.name, "area": b.area, "here": b.id == clinic.id} for b in (s.get_one(Clinic, i) for i in caller.data.get("branches", [])) if b.active] if caller else [],
                "on": (c.booking.calls if caller else c.booking.online) and not c.booking.paused, "caller": caller.phone if caller else None, "show_count": c.booking.show_count, "confirm": c.booking.confirm_online}
         for d in service.doctors_of(s, clinic):
             rows = []
@@ -85,7 +72,7 @@ def clinic_page(code: str, c: str = ""):
 def pass_of(s: Db, clinic: Clinic, key: str, now: datetime) -> Code | None:
     """The link that went to a caller. The phone company told us the number, so no code is needed. For one day and one family."""
     row = s.get(Code, key[:64])
-    return row if row and row.kind == "call" and row.data.get("clinic") == clinic.id and row.ends > now and row.tries < 8 else None
+    return row if row and row.kind == "call" and (row.data.get("clinic") == clinic.id or clinic.id in row.data.get("branches", [])) and row.ends > now and row.tries < 8 else None
 
 
 class Ask(BaseModel):
@@ -111,6 +98,9 @@ def send_code(s: Db, clinic: Clinic, kind: str, phone: str, lang: str, data: dic
     recent = s.scalar(select(func.count()).where(Code.phone == phone, Code.kind == kind, Code.ends > now + timedelta(minutes=5)))
     if recent and recent >= 3:
         raise Problem("We already sent codes to this phone. Please wait 5 minutes", 429)
+    if guard.full(f"code:{clinic.id}", CODES_AN_HOUR, 3600):      # each code costs money and rings a real phone
+        guard.alarm(f"code:{clinic.id}", f"{clinic.name}: {CODES_AN_HOUR} booking codes in one hour. New ones wait. WhatsApp booking goes on.")
+        raise Problem("Too many people ask for a code now. Please try again in some minutes, or call the clinic", 429)
     number, key = f"{secrets.randbelow(900000) + 100000}", secrets.token_urlsafe(24)
     s.add(Code(key=key, kind=kind, phone=phone, hidden=security.hide(number), data=data, tries=0, ends=now + timedelta(minutes=10)))
     s.add(Message(clinic_id=clinic.id, phone=phone, kind="code", text=CODE_TEXT[lang].replace("{code}", number).replace("{clinic}", clinic.name),

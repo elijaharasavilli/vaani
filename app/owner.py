@@ -8,11 +8,11 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 
 import segno
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select, update
 
-from . import chat, config, db, messages, photos, reports, security, service
+from . import branches, chat, config, db, guard, messages, photos, reports, security, service
 from .api import COOKIE, Me, Who, card, changed, let_in, same_site
 from .models import Clinic, Counter, Device, Feedback, Log, Message, Patient, Person, Visit
 from .public import check_code, send_code
@@ -71,6 +71,7 @@ def free_letter(w: Who, want: str | None, me: int | None = None) -> str:
 def start_code(w: Who, p: Person) -> str:
     code = f"{secrets.randbelow(900000) + 100000}"
     p.start, p.pin, p.fails, p.locked_until = security.hide(code), None, 0, None
+    branches.same_pin(w.s, p)
     w.log("pin_reset", about=p.id)
     return code
 
@@ -377,9 +378,14 @@ class Say(BaseModel):
 @owner.post("/try/say")
 def try_say(body: Say, w: Me):
     only_testing(w)
-    replies = chat.hear(w.s, w.clinic, body.phone, body.text)
+    main = branches.main_of(w.s, w.clinic)
+    clinic, text, question = branches.choose(w.s, main, body.phone, body.text, w.now)
+    if clinic is None:
+        branches.ask_back(w.s, main, body.phone, body.text, question, w.now)
+        return {"replies": [question], "lang": "en"}
+    replies = chat.hear(w.s, clinic, body.phone, text)
     changed(w)
-    lang = service.conf(w.clinic).lang(w.s.get(chat.Chat, (w.clinic.id, service.clean_phone(body.phone), "whatsapp")).lang)
+    lang = service.conf(w.clinic).lang(w.s.get(chat.Chat, (clinic.id, service.clean_phone(body.phone), "whatsapp")).lang)
     return {"replies": replies, "lang": lang}
 
 
@@ -398,7 +404,7 @@ def try_photo(w: Me, phone: Annotated[str, Form()], file: Annotated[UploadFile, 
 @owner.get("/try/chat")
 def try_chat(w: Me, phone: str):
     only_testing(w)
-    rows = w.s.scalars(select(Message).where(Message.clinic_id == w.clinic.id, Message.phone == service.clean_phone(phone), Message.kind.not_in(("voice", "heard", "ref", "code")))
+    rows = w.s.scalars(select(Message).where(Message.clinic_id.in_([c.id for c in branches.sharing(w.s, w.clinic)] + [w.clinic.id]), Message.phone == service.clean_phone(phone), Message.kind.not_in(("voice", "heard", "ref", "code")))
                        .order_by(Message.id.desc()).limit(60))
     return {"rows": [{"id": m.id, "me": m.kind == "in", "text": m.text, "photo": bool(m.media), "at": service.say_time(m.at)} for m in reversed(list(rows))]}
 
@@ -437,7 +443,7 @@ def try_rush(w: Me):
         out = list(pool.map(one, range(60)))
     total = time.perf_counter() - t
     with db.work() as s:                # leave no test people behind
-        ids = list(s.scalars(select(Patient.id).where(Patient.clinic_id == cid, Patient.name.startswith(f"Test {tag} "))))
+        ids = [p.id for p in service.search(s, Patient.clinic_id == cid, f"Test {tag} ", most=100)]
         for v in s.scalars(select(Visit).where(Visit.patient_id.in_(ids))):
             s.delete(v)
         s.flush()
@@ -457,8 +463,9 @@ phone_api = APIRouter(prefix="/api/phone", dependencies=[Depends(same_site)])
 
 
 @phone_api.post("/ask")
-def phone_ask(body: PhoneIn):
+def phone_ask(body: PhoneIn, request: Request):
     """The answer is the same for a known and an unknown number, so nobody can find out who is a doctor."""
+    guard.slow_down(request, 20, 600, "phone")
     phone = service.clean_phone(body.phone)
     with db.work() as s:
         found = [p for p in s.scalars(select(Person).where(Person.phone == phone, Person.role == "doctor", Person.active)) if phone]
@@ -476,14 +483,15 @@ class PhoneCode(BaseModel):
 
 
 @phone_api.post("/confirm")
-def phone_confirm(body: PhoneCode, response: Response):
+def phone_confirm(body: PhoneCode, request: Request, response: Response):
+    guard.slow_down(request, 40, 600, "phonecode")
     from . import clock
     with db.work() as s:
         row = check_code(s, "doctor", body.key, body.number, clock.now())
         if row is not None:
             people = [p for p in (s.get(Person, i) for i in row.data["people"]) if p and p.active]
             if len(people) > 1 and body.person is None:
-                return {"choose": [{"person": p.id, "clinic": s.get_one(Clinic, p.clinic_id).name} for p in people]}
+                return {"choose": [{"person": p.id, "clinic": branches.place(s.get_one(Clinic, p.clinic_id))} for p in people]}
             p = next((x for x in people if x.id == (body.person or people[0].id)), None)
             if p is None:
                 raise Problem("Not found", 404)

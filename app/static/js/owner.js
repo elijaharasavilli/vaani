@@ -2,14 +2,16 @@
 import { html, useState, useEffect, useRef, T, Icon, Seg, Shell, Modal, Field, Loading, api, get, post, toast, oops, sure, rupees, useLive, setLang, uses, langRows, RunsOn } from './core.js';
 import { Report } from './report.js';
 import { Design } from './design.js';
+import { Branches } from './branches.js';
 import { ClinicSettings, Sessions } from './settings.js';
 
 export function Owner({ me, lock, reload }) {
   const [view, setView] = useState('home');
   setLang('en'); // the set up pages are in English for now
-  const nav = [['home', 'layout-dashboard', T('Today')], ['people', 'users', T('Doctors')], ['slip', 'receipt-text', T('Slip')], ['poster', 'qr-code', T('Poster')], ...(me.testing ? [['try', 'message-circle', T('Try it')]] : []), ['set', 'settings', T('Settings'), 1]];
+  const nav = [['home', 'layout-dashboard', T('Today')], ...(me.branch ? [['branch', 'store', T('Branches')]] : []), ['people', 'users', T('Doctors')], ['slip', 'receipt-text', T('Slip')], ['poster', 'qr-code', T('Poster')], ...(me.testing ? [['try', 'message-circle', T('Try it')]] : []), ['set', 'settings', T('Settings'), 1]];
   return html`<${Shell} name=${me.clinic.name} nav=${nav} view=${view} go=${setView} lock=${lock} size=${me.prefs.text_size}>
     ${view === 'home' && html`<${Home} me=${me} go=${setView}/>`}
+    ${view === 'branch' && html`<${Branches} reload=${reload}/>`}
     ${view === 'people' && html`<${People}/>`}
     ${view === 'slip' && html`<${Design}/>`}
     ${view === 'poster' && html`<${Poster}/>`}

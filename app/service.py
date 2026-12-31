@@ -64,6 +64,20 @@ def landline(phone: str) -> bool:
     return len(phone) < 10 or (len(phone) == 10 and phone[0] < "6")
 
 
+def scanned(s: Db, clinic: Clinic, text: str, now: datetime) -> Visit:
+    """The QR of a booking, or of an old printed slip: today's visit of that patient."""
+    code = text.strip().rsplit("/", 1)[-1].upper()
+    v = s.scalar(select(Visit).where(Visit.code == code, Visit.clinic_id == clinic.id))
+    if v is None:
+        raise Problem("This QR is not from this clinic", 404)
+    if v.day != now.date():
+        nxt = s.scalar(select(Visit).where(Visit.patient_id == v.patient_id, Visit.clinic_id == clinic.id, Visit.day == now.date(), Visit.state.in_(OPEN)))
+        if nxt is None:
+            raise Problem(f"{v.patient.name} has no token today. This slip is from {say_day(v.day)}", 409, "old")
+        return nxt
+    return v
+
+
 def token(doctor: Person, number: int) -> str:
     return f"{doctor.letter}{number}"
 
@@ -206,6 +220,17 @@ def find_patient(s: Db, clinic: Clinic, name: str, phone: str, age: int | None, 
     s.add(p)
     s.flush()
     return p
+
+
+def search(s: Db, where, name: str = "", digits: str = "", most: int = 40) -> list[Patient]:
+    """Names and phones are locked in the database, so they are compared here."""
+    name, ids = name.casefold(), []
+    for pid, n, phone in s.execute(select(Patient.id, Patient.name, Patient.phone).where(where).order_by(Patient.id.desc())):
+        if not (name or digits) or (name and name in n.casefold()) or (digits and digits in phone):
+            ids.append(pid)
+            if len(ids) == most:
+                break
+    return list(s.scalars(select(Patient).where(Patient.id.in_(ids)).order_by(Patient.id.desc())))
 
 
 def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, source: str, *, name: str = "",

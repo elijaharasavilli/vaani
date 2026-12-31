@@ -9,9 +9,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, brand, config, db, jobs
+from . import __version__, brand, config, db, guard, jobs
 from .admin import admin
 from .api import api
+from .branches import pages as branch_pages
 from .calls import calls, door
 from .camera import camera
 from .owner import owner, phone_api
@@ -37,7 +38,7 @@ async def life(_: FastAPI):
 
 
 app = FastAPI(title=brand.NAME, version=__version__, lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-for part in (calls, door, api, room, tv, records, owner, phone_api, open_api, camera, practice, admin, hook):
+for part in (calls, door, api, room, tv, records, owner, phone_api, open_api, camera, practice, branch_pages, admin, hook):
     app.include_router(part)
 
 
@@ -54,7 +55,13 @@ async def invalid(_: Request, e: RequestValidationError):
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    size = request.headers.get("content-length", "0")
+    upload = request.headers.get("content-type", "").startswith("multipart/")
+    if not size.isdigit() or int(size) > (guard.UPLOAD if upload else guard.BODY):
+        return JSONResponse({"error": "This is too big", "kind": "big"}, 413)
     r = await call_next(request)
+    if config.SECURE_COOKIES:
+        r.headers["Strict-Transport-Security"] = "max-age=31536000"
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["X-Frame-Options"] = "SAMEORIGIN"
     r.headers["Referrer-Policy"] = "no-referrer"

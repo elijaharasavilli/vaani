@@ -12,7 +12,7 @@ from sqlalchemy import select
 from . import clock, config, db, saying, security, service
 from .api import COOKIE, Me, changed, same_site
 from .models import Clinic, Code, Device, Person, Visit
-from .public import slow_down
+from .guard import slow_down
 from .service import Problem
 
 tv = APIRouter(prefix="/api/tv", dependencies=[Depends(same_site)])

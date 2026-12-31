@@ -6,11 +6,11 @@ from datetime import date, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Cookie, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Cookie, Depends, File, Request, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import event, func, select
 
-from . import backup, brand, calls, clock, config, db, photos, sample, security, service
+from . import backup, branches, brand, calls, clock, config, db, guard, photos, sample, security, service
 from .api import COOKIE, qr_svg, same_site
 from .models import Admin, Bill, Clinic, Device, Log, Message, Meta, Person, Visit
 from .owner import put_logo
@@ -33,7 +33,12 @@ def boss(clinic_boss: Annotated[str | None, Cookie()] = None):
         a = s.scalar(select(Admin).where(Admin.key == security.key_hash(clinic_boss))) if clinic_boss else None
         if a is None or a.key_ends is None or a.key_ends < clock.now():
             raise Problem("Please sign in", 401, "signin")
+        s.info["admin"] = a.id
         yield s
+
+
+def me_of(s) -> Admin:
+    return s.get_one(Admin, s.info["admin"])
 
 
 Boss = Annotated[object, Depends(boss, scope="function")]
@@ -42,10 +47,12 @@ Boss = Annotated[object, Depends(boss, scope="function")]
 class Login(BaseModel):
     username: Annotated[str, Field(max_length=60)]
     password: Annotated[str, Field(max_length=200)]
+    code: Annotated[str, Field(max_length=10)] = ""
 
 
 @admin.post("/login")
-def login(body: Login, response: Response):
+def login(body: Login, request: Request, response: Response):
+    guard.slow_down(request, 20, 600, "boss")
     now, wrong = clock.now(), None
     with db.work() as s:
         a = s.scalar(select(Admin).where(Admin.username == body.username.strip().lower()))
@@ -56,13 +63,62 @@ def login(body: Login, response: Response):
                 a.fails += 1
                 a.locked_until = security.after_wrong(a.fails, now, 5)
             wrong = Problem("The username or password is not right", 401)
+        elif a.second and not body.code:
+            return {"ok": False, "need": "code"}
+        elif a.second and (step := security.second_ok(a.second, body.code, a.second_step)) is None:
+            a.fails += 1
+            a.locked_until = security.after_wrong(a.fails, now, 5)
+            wrong = Problem("The second code is not right. Wait for the next one", 401)
         else:
+            a.second_step = step if a.second else 0
             key, a.key = security.new_key()
             a.fails, a.locked_until, a.key_ends = 0, None, now + timedelta(hours=12)
             response.set_cookie(ACOOKIE, key, httponly=True, samesite="strict", secure=config.SECURE_COOKIES, max_age=12 * 3600, path="/")
     if wrong:
+        if wrong.code == 429:
+            guard.alarm("boss", "Somebody typed wrong passwords for your All clinics page. It is locked for some minutes.")
         raise wrong
+    guard.alarm("bossin", "Your All clinics page was opened just now. If it was not you, change the password: sudo clinturn password")
     return {"ok": True}
+
+
+class SecondIn(BaseModel):
+    code: Annotated[str, Field(max_length=10)]
+
+
+@admin.get("/second")
+def second_state(s: Boss):
+    return {"on": bool(me_of(s).second)}
+
+
+@admin.post("/second/new")
+def second_new(s: Boss):
+    """A new secret for the authenticator app. It counts only after one right code."""
+    a = me_of(s)
+    if a.second:
+        raise Problem("The second code is already on", 409)
+    a.second_new = security.second_secret()
+    link = f"otpauth://totp/{quote(brand.NAME)}:{quote(a.username)}?secret={a.second_new}&issuer={quote(brand.NAME)}"
+    return {"qr": qr_svg(link), "secret": a.second_new}
+
+
+@admin.post("/second/on")
+def second_on(body: SecondIn, s: Boss):
+    a = me_of(s)
+    step = security.second_ok(a.second_new, body.code) if a.second_new else None
+    if step is None:
+        raise Problem("This code is not right. Look at the app again")
+    a.second, a.second_new, a.second_step = a.second_new, "", step
+    return {"on": True}
+
+
+@admin.post("/second/off")
+def second_off(body: SecondIn, s: Boss):
+    a = me_of(s)
+    if a.second and security.second_ok(a.second, body.code, a.second_step) is None:
+        raise Problem("This code is not right. Look at the app again")
+    a.second, a.second_step = "", 0
+    return {"on": False}
 
 
 @admin.post("/logout")
@@ -84,6 +140,8 @@ class Plan(BaseModel):
     extra_doctor: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
     trial_ends: date | None = None
     paid_until: date | None = None
+    extra_branch: Annotated[int, Field(ge=0, le=10_000_000)] | None = None      # on the main clinic: for each branch, each month
+    share: bool = False                                         # a branch: uses the WhatsApp and call number of the main clinic
     wa_number_id: Annotated[str, Field(max_length=40)] = ""
     note: Annotated[str, Field(max_length=500)] = ""
 
@@ -120,7 +178,7 @@ def clinics(s: Boss):
     out = []
     for c in s.scalars(select(Clinic).where(Clinic.kind == "").order_by(Clinic.id)):
         docs = s.scalar(select(func.count()).where(Person.clinic_id == c.id, Person.role == "doctor", Person.active))
-        out.append({"id": c.id, "name": c.name, "area": c.area, "phone": c.phone, "username": c.username, "active": c.active, "doctors": docs, "look": service.look(c),
+        out.append({"id": c.id, "name": c.name, "area": c.area, "phone": c.phone, "username": c.username, "active": c.active, "main": c.main_id, "doctors": docs, "look": service.look(c),
                     "created": service.say_day(c.created.date()), "plan": Plan.model_validate(c.plan or {}).model_dump(mode="json"), "health": health(s, c),
                     "week": [s.scalar(select(func.count()).where(Visit.clinic_id == c.id, Visit.day == service.now_at(c).date() - timedelta(days=n), Visit.arrived_at.is_not(None)))
                              for n in range(13, -1, -1)]})
@@ -184,6 +242,49 @@ def clinic_new(body: NewClinic, s: Boss):
         service.log(s, c.id, "slip_design", clock.now())
     s.add(Person(clinic_id=c.id, role="owner", name="Clinic owner", names={}, settings={}, start=security.hide(code), active=True, fails=0))
     return {"id": c.id, "username": c.username, "password": password, "start_code": code}
+
+
+class NewBranch(BaseModel):
+    area: Annotated[str, Field(min_length=2, max_length=80)]
+    name: Annotated[str, Field(max_length=80)] = ""              # empty: the same name as the main clinic
+    phone: Annotated[str, Field(max_length=20)] = ""
+    username: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{2,38}$")]
+    doctors: Annotated[list[int], Field(max_length=26)] = []     # those of the main clinic who also sit here
+    share: bool = True
+
+
+@admin.post("/clinics/{cid}/branch")
+def branch_new(cid: int, body: NewBranch, s: Boss):
+    """A clinic of its own, with the look, the slip and the rules of the main one. Its password and start code are shown once."""
+    main = one(s, cid)
+    if main.main_id:
+        raise Problem("This is a branch already. Add the new one at the main clinic")
+    if s.scalar(select(Clinic.id).where(Clinic.username == body.username)):
+        raise Problem("This username is already used")
+    old = Plan.model_validate(main.plan or {})
+    conf = service.conf(main).model_copy(deep=True)
+    conf.changes, conf.slip.reference = [], False
+    password, code = easy_password(), f"{security.secrets.randbelow(900000) + 100000}"
+    c = Clinic(username=body.username, password=security.hide(password), name=" ".join(body.name.split()) or main.name, names=(main.names or {}) if not body.name.strip() else {}, area=body.area.strip(),
+               phone=service.clean_phone(body.phone) or main.phone, settings=conf.model_dump(mode="json"), created=clock.now(), active=True, fails=0, main_id=main.id,
+               plan=Plan(stage=old.stage, tier=old.tier, calls_most=old.calls_most, trial_ends=old.trial_ends, share=body.share).model_dump(mode="json"))
+    s.add(c)
+    s.flush()
+    if main.logo:
+        photos.copy_logo(main.id, c.id)
+        c.logo = main.logo
+    for pid in dict.fromkeys(body.doctors):
+        p = s.get(Person, pid)
+        if p is None or p.clinic_id != main.id or p.role != "doctor":
+            raise Problem("Not found", 404)
+        branches.add_doctor(s, c, p)
+    s.add(Person(clinic_id=c.id, role="owner", name="Branch head", names={}, settings={}, start=security.hide(code), active=True, fails=0))
+    return {"id": c.id, "username": c.username, "password": password, "start_code": code}
+
+
+@admin.get("/clinics/{cid}/doctors")
+def clinic_doctors(cid: int, s: Boss):
+    return {"doctors": [{"id": d.id, "name": d.name, "treats": d.treats} for d in service.doctors_of(s, one(s, cid))]}
 
 
 def one(s, cid: int, kind: str = "") -> Clinic:
@@ -320,7 +421,8 @@ class ClinicPatch(BaseModel):
 def clinic_change(cid: int, body: ClinicPatch, s: Boss):
     c = one(s, cid)
     if body.active is not None:
-        c.active = body.active
+        for x in branches.family(s, c, every=True) if c.main_id is None else [c]:       # the main clinic takes its branches along
+            x.active = body.active
     if body.plan is not None:
         body.plan.call_number = service.clean_phone(body.plan.call_number)
         if body.plan.call_number and any((x.plan or {}).get("call_number") == body.plan.call_number for x in s.scalars(select(Clinic).where(Clinic.id != c.id))):
@@ -408,12 +510,18 @@ class NewBill(BaseModel):
     pay_months: Annotated[int, Field(ge=1, le=12)] | None = None         # a year for the price of ten months
     setup: bool = False
     extra_doctors: Annotated[int, Field(ge=0, le=25)] = 0
+    branches: Annotated[int, Field(ge=0, le=50)] | None = None           # empty: as many as there are now
 
 
 @admin.post("/clinics/{cid}/bills")
 def bill_new(cid: int, body: NewBill, s: Boss):
     c = one(s, cid)
     p, n = Plan.model_validate(c.plan or {}), min(body.pay_months or body.months, body.months)
+    if c.main_id:
+        raise Problem("A branch has no bill of its own. It is a line on the bill of the main clinic")
+    more = len(branches.family(s, c)) - 1 if body.branches is None else body.branches
+    if more and p.extra_branch is None:
+        raise Problem("Write the price of each branch first, and save it")
     if not p.monthly:
         raise Problem("Write the price for each month first, and save it")
     if body.setup and not p.setup_fee:
@@ -427,6 +535,8 @@ def bill_new(cid: int, body: NewBill, s: Boss):
     lines = [[f"{'Premium' if p.tier == 'premium' else 'Normal'} plan{of}", p.monthly * n]]
     if body.extra_doctors:
         lines.append([f"Extra doctors: {body.extra_doctors}{of}", p.extra_doctor * body.extra_doctors * n])
+    if more and p.extra_branch:
+        lines.append([f"More branches: {more}{of}", p.extra_branch * more * n])
     if body.setup:
         lines.append(["Setting up, once", p.setup_fee])
     b = Bill(clinic_id=c.id, number=(s.scalar(select(func.max(Bill.number))) or 100) + 1, month=body.month, months=body.months, lines=lines, total=sum(x[1] for x in lines),
@@ -469,6 +579,7 @@ def make(username: str, password: str) -> None:
     with db.work() as s:
         a = s.scalar(select(Admin).where(Admin.username == username))
         if a:
-            a.password, a.key = security.hide(password), None
+            a.password, a.key, a.fails, a.locked_until = security.hide(password), None, 0, None
+            a.second, a.second_new, a.second_step = "", "", 0        # whoever is on the server may start again without the lost phone
         else:
             s.add(Admin(username=username, password=security.hide(password), fails=0))

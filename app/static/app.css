@@ -129,6 +129,12 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2.5px solid var
 /* practice */
 .prac{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:#7A3E00;color:#fff;padding:8px 14px;font:600 15px/1.35 'Instrument Sans','Noto Sans Tamil','Noto Sans Telugu',system-ui,sans-serif}
 .prac button{font:inherit;color:#fff;background:rgba(255,255,255,.16);border:0;border-radius:10px;min-height:44px;padding:6px 14px}.prac button[aria-pressed=true]{background:#fff;color:#7A3E00}.prac .out{background:#FFC61A;color:#2A1A00}
-.prac~.app .rail{top:76px;height:calc(100vh - 92px)}
+@media (min-width:981px){.prac~.app .rail{top:76px;height:calc(100vh - 92px)}}
+/* branches */
+.brs{background:#fff;color:var(--ink);border-bottom:1px solid var(--line)}.brs button{color:var(--ink);background:var(--soft)}.brs button[aria-pressed=true]{background:var(--g);color:#fff}.brs.away{background:#FFF1C9;border-color:#F0DCA0}.brs.away button{background:#fff}.brs.away button[aria-pressed=true]{background:var(--ink);color:#fff}
+/* the staff phone */
+.scanv{position:relative;margin:12px 12px 0;border-radius:22px;overflow:hidden;background:#14211D}.scanv video{aspect-ratio:3/4!important;max-height:62vh;border-radius:0!important;display:block}.scanv .box{margin:0;border-radius:0;padding:22px}.scanv i{position:absolute;left:50%;top:50%;width:62%;max-width:250px;aspect-ratio:1;transform:translate(-50%,-50%);border:4px solid #fff;border-radius:24px;box-shadow:0 0 0 999px rgba(10,24,19,.38);pointer-events:none}
 /* adding a clinic */
 .steps{list-style:none;margin:0;padding:6px;display:flex;gap:4px;background:#fff;border-radius:14px;overflow-x:auto}.steps li{flex:1 0 auto}.steps button{width:100%;min-height:48px;border:0;background:transparent;border-radius:10px;display:flex;align-items:center;gap:9px;padding:6px 14px;font-weight:600;color:var(--mut)!important;white-space:nowrap}.steps b{width:28px;height:28px;border-radius:50%;background:var(--soft);display:grid;place-items:center;flex:none;font-size:14px}.steps [aria-current=step] button{background:var(--dk);color:#fff!important}.steps [aria-current=step] b{background:#fff;color:var(--ink)}
+.brg{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:12px;align-items:start}
+.scanv.small video{max-height:150px}.scanv.small i{display:none}

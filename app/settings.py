@@ -155,6 +155,7 @@ class Screen(Base):
     lock_minutes: Annotated[int, Field(ge=1, le=120)] = 15
     check_time: Clock | None = None
     report_time: Clock | None = None
+    phone_print: Literal["phone", "direct", "laptop"] = "phone"      # after a staff phone scans a QR: ask there, print at once, or ask on the laptop
 
 
 SLIP_FIELDS = ("clinic", "doctor", "token", "name", "age", "date", "qr", "table", "warning")
@@ -175,11 +176,19 @@ def start_fields() -> dict[str, SlipField]:
 
 
 class SlipDesign(Base):
-    paper: Literal["A5", "A6", "HALF_A4", "ROLL80"] = "A5"
+    paper: Literal["A5", "A6", "HALF_A4", "ROLL80", "OWN"] = "A5"
+    own_w: Annotated[int, Field(ge=50, le=300)] = 150    # "OWN": the clinic measured its paper, in millimetres
+    own_h: Annotated[int, Field(ge=60, le=420)] = 200
+    scale: Annotated[int, Field(ge=60, le=150)] = 100    # the size of name, age, token and date, in percent
+    qr_mm: Annotated[int, Field(ge=14, le=40)] = 24
     edge: Annotated[int, Field(ge=0, le=30)] = 5
     fields: dict[str, SlipField] = Field(default_factory=start_fields)
     warning: Annotated[str, Field(max_length=300)] = ""
     reference: bool = False              # a photo of the clinic's own slip is kept, to design against
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return (self.own_w, self.own_h) if self.paper == "OWN" else PAPERS[self.paper]
 
     @field_validator("fields")
     @classmethod
@@ -191,7 +200,7 @@ class SlipDesign(Base):
 
     @model_validator(mode="after")
     def on_paper(self):
-        w, h = PAPERS[self.paper]
+        w, h = self.size
         for name, f in self.fields.items():
             if f.mode == "print" and (f.x > w - 5 or f.y > h - 3):
                 raise ValueError(f"'{name}' is outside the {self.paper} paper")

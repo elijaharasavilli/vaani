@@ -8,7 +8,7 @@ import sys
 
 from sqlalchemy import select
 
-from . import clock, config, db, sample, security, service
+from . import branches, clock, config, db, sample, security, service
 from .models import Clinic, Person
 from .settings import ClinicSettings, DoctorSettings
 
@@ -41,6 +41,19 @@ def seed(password: str = "malar-demo-1", pin: str = "2580", quiet: bool = False)
         s.flush()
         service.log(s, clinic.id, "slip_design", real, people[4].id)
         sample.fill(s, clinic, people[:2], real)
+        # a second place of the same clinic: Dr. Kavitha sits in both
+        c.slip.warning = "Bring this slip every time."
+        other = Clinic(username="malar-velachery", password=security.hide(password), name="Malar Clinic", names=clinic.names, area="Velachery", settings=c.model_dump(mode="json"),
+                       plan={"stage": "live", "tier": "normal", "share": False}, created=real, main_id=clinic.id)
+        s.add(other)
+        s.flush()
+        twin = branches.add_doctor(s, other, people[0])
+        twin.room = "1"
+        s.add_all([Person(clinic_id=other.id, role="desk", name="Priya", names={}, pin=hidden, settings={}),
+                   Person(clinic_id=other.id, role="owner", name="Branch head", names={}, pin=hidden, settings={})])
+        s.flush()
+        service.log(s, other.id, "slip_design", real)
+        sample.fill(s, other, [twin], real)
     if not quiet:
         print(f"Demo clinic ready.\n  Clinic username: malar-clinic\n  Password: {password}\n  PIN for everyone in the demo: {pin}")
 

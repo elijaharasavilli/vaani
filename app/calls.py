@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as Db
 
-from . import chat, config, db, live, messages, service
+from . import branches, chat, config, db, live, messages, service
 from .api import Me, changed
 from .models import Call, Clinic, Code, Message, Patient, Person, Visit
 from .service import Problem
@@ -56,6 +56,8 @@ def plan_of(clinic: Clinic) -> tuple[bool, int | None]:
 def way(s: Db, clinic: Clinic, now: datetime) -> str:
     if not service.conf(clinic).booking.calls:
         return "off"
+    if len(branches.sharing(s, clinic)) > 1:      # the assistant cannot know the branch, the link asks for it
+        return "link"
     premium, most = plan_of(clinic)
     return "talk" if premium and (most is None or used(s, clinic, now) < most) else "link"
 
@@ -82,16 +84,17 @@ def send_link(s: Db, clinic: Clinic, row: Call, now: datetime) -> None:
         row.state = "again"
         return
     row.sent = True
-    mine = open_visits(s, clinic, row.phone, now)
+    all_here = branches.sharing(s, clinic)
+    mine = [v for c in all_here for v in open_visits(s, c, row.phone, now)]
     if mine:
         for v in mine:
-            service.tell(s, clinic, v, "booked", now)
+            service.tell(s, s.get_one(Clinic, v.clinic_id), v, "booked", now)
         row.state, row.visit_id, row.name = "has", mine[0].id, mine[0].patient.name
         return
     known = s.scalar(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == row.phone).order_by(Patient.id.desc()).limit(1))
     c = service.conf(clinic)
     lang, key = c.lang(known.lang if known else "en"), secrets.token_urlsafe(18)
-    s.add(Code(key=key, kind="call", phone=row.phone, hidden="", data={"clinic": clinic.id}, tries=0, ends=now + timedelta(hours=PASS_HOURS)))
+    s.add(Code(key=key, kind="call", phone=row.phone, hidden="", data={"clinic": clinic.id, "branches": [c.id for c in all_here] if len(all_here) > 1 else []}, tries=0, ends=now + timedelta(hours=PASS_HOURS)))
     s.add(Message(clinic_id=clinic.id, phone=row.phone, kind="link", state="test" if service.testing(clinic) else "waiting", at=now,
                   text=messages.write("link", lang, c.texts, clinic=(clinic.names or {}).get(lang) or clinic.name,
                                       link=f"{config.PUBLIC_URL}/b/{clinic.code}?c={key}")))

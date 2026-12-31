@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session as Db
 
-from . import photos, service
+from . import branches, photos, service
 from .api import Me, Who, same_site, slips_for, try_secret
 from .models import Call, Chat, Feedback, Forget, Message, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
@@ -38,13 +38,9 @@ def own(w: Who, d: Person, pid: int) -> Patient:
 def search(w: Me, q: str = ""):
     d = w.need("doctor")
     q = " ".join(q.split())[:80]
-    sel = select(Patient).where(Patient.clinic_id == w.clinic.id, mine(d))
     digits = service.clean_phone(q)
-    if len(digits) >= 3:
-        sel = sel.where(Patient.phone.contains(digits))
-    elif q:
-        sel = sel.where(Patient.name.icontains(q, autoescape=True))
-    people = list(w.s.scalars(sel.order_by(Patient.id.desc()).limit(30)))
+    by_phone = len(digits) >= 3
+    people = service.search(w.s, (Patient.clinic_id == w.clinic.id) & mine(d), "" if by_phone else q, digits if by_phone else "", 30)
     ids = [p.id for p in people]
     last = dict(w.s.execute(select(Visit.patient_id, func.max(Visit.day)).where(Visit.doctor_id == d.id, Visit.patient_id.in_(ids), Visit.arrived_at.is_not(None))
                             .group_by(Visit.patient_id)).all())
@@ -80,20 +76,27 @@ def copy(pid: int, w: Me):
     """Everything this doctor keeps about one patient, to give to the patient."""
     d = w.need("doctor")
     p = own(w, d, pid)
-    visits = w.s.scalars(select(Visit).where(Visit.patient_id == p.id, Visit.doctor_id == d.id).order_by(Visit.day))
+    who, them = {x.id: x for x in branches.twins(w.s, d)}, [x.id for x in branches.same_patient(w.s, d, p)]
+    visits = w.s.scalars(select(Visit).where(Visit.patient_id.in_(them), Visit.doctor_id.in_(who)).order_by(Visit.day))
     lines = [w.clinic.name, d.name, "", f"Name: {p.name}", f"Age: {p.age or '-'}", f"Sex: {p.sex or '-'}", f"Phone: {p.phone or '-'}", f"Allergy: {p.allergy or '-'}", "", "Visits"]
-    lines += [f"{service.say_day(v.day)}  token {service.token(d, v.number)}  {v.state}" + (f"  problem: {v.reason}" if v.reason else "")
+    lines += [f"{service.say_day(v.day)}  token {service.token(who[v.doctor_id], v.number)}  {v.state}" + (f"  problem: {v.reason}" if v.reason else "")
               + (f"  fee: {v.fee}" if v.fee is not None else "") for v in visits]
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
         z.writestr("details.txt", "\ufeff" + "\r\n".join(lines))
-        for n, x in enumerate(w.s.scalars(select(Slip).where(Slip.patient_id == p.id, Slip.doctor_id == d.id).order_by(Slip.day, Slip.id)), 1):
+        for n, x in enumerate(w.s.scalars(select(Slip).where(Slip.patient_id.in_(them), Slip.doctor_id.in_(who)).order_by(Slip.day, Slip.id)), 1):
             raw = photos.read(x.file)
             if raw:
                 z.writestr(f"{n:03d} {x.day.isoformat()}.jpg", raw)
     w.log("file_copy", note=f"patient {p.id}")
     return Response(out.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="patient-{p.id}.zip"', "Cache-Control": "no-store"})
+
+
+def both(w: Who, d: Person, p: Patient) -> list[tuple[int, int]]:
+    """(doctor, patient) in every branch where this doctor sits."""
+    rows = {x.clinic_id: x.id for x in branches.twins(w.s, d)}
+    return [(rows[x.clinic_id], x.id) for x in branches.same_patient(w.s, d, p) if x.clinic_id in rows]
 
 
 class ForgetIn(BaseModel):
@@ -108,11 +111,13 @@ def forget(pid: int, body: ForgetIn, w: Me):
     wrong = try_secret(w, d, body.pin, d.pin, "Wrong PIN")
     if wrong:
         return wrong
-    if w.s.scalar(select(Visit.id).where(Visit.patient_id == p.id, Visit.doctor_id == d.id, Visit.state.in_(service.OPEN))):
+    pairs = both(w, d, p)
+    if any(w.s.scalar(select(Visit.id).where(Visit.patient_id == b, Visit.doctor_id == a, Visit.state.in_(service.OPEN)).limit(1)) for a, b in pairs):
         raise Problem("This patient still has a token. Finish or cancel it first", 409)
     on = w.now.date() + timedelta(days=WAIT_DAYS)
-    if w.s.get(Forget, (d.id, p.id)) is None:
-        w.s.add(Forget(doctor_id=d.id, patient_id=p.id, on=on))
+    new = [(a, b) for a, b in pairs if w.s.get(Forget, (a, b)) is None]
+    if new:
+        w.s.add_all([Forget(doctor_id=a, patient_id=b, on=on) for a, b in new])
         w.log("forget", note=f"patient {p.id}")
     return {"ok": True, "on": service.say_day(on)}
 
@@ -121,7 +126,8 @@ def forget(pid: int, body: ForgetIn, w: Me):
 def keep(pid: int, w: Me):
     d = w.need("doctor")
     p = own(w, d, pid)
-    w.s.execute(delete(Forget).where(Forget.doctor_id == d.id, Forget.patient_id == p.id))
+    for a, b in both(w, d, p):
+        w.s.execute(delete(Forget).where(Forget.doctor_id == a, Forget.patient_id == b))
     w.log("forget_undone", note=f"patient {p.id}")
     return {"ok": True}
 

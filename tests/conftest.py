@@ -10,7 +10,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from app import clock, db, security  # noqa: E402
+from app import clock, db, guard, security  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Base, Clinic, Person  # noqa: E402
 from app.settings import ClinicSettings, DoctorSettings, Session  # noqa: E402
@@ -31,6 +31,8 @@ def clinic():
     with db.engine.begin() as c:
         for t in reversed(Base.metadata.sorted_tables):
             c.execute(text(f"DELETE FROM {t.name}"))
+    guard.hits.clear()
+    guard.told.clear()
     at("07:00")
     ids = {}
     with db.work() as s:

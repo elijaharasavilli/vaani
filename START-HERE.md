@@ -4,7 +4,7 @@ Do these steps once. In every step, run one line, wait until it finishes, then r
 
 ## 1. Unzip
 
-Unzip `clinturn-1.5.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
+Unzip `clinturn-1.6.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
 Open the folder, click the address bar at the top, type `powershell` and press Enter. A blue or black window opens, already inside the folder.
 
 ## 2. Check Python
@@ -80,7 +80,17 @@ Say this honestly if they ask: WhatsApp and phone calls are in test mode, they a
 
 Everything is in English. When a clinic wants Tamil or Telugu for its patients: Clinic owner > **Settings** > **Features** > **Languages for patients**. Then the poster, the booking page, the messages and the slip get that language too. The TV speaks English for now.
 
-## Try what is new in 1.5 (5 minutes)
+## Try what is new in 1.6 (15 minutes)
+
+1. **Branches.** Sign in as Clinic owner. On top you see T. Nagar and Velachery, and the page **Branches** shows both. Lock brings you home. Dr. A. Kavitha sits in both and opens the old slips in both. The branch has its own login: `malar-velachery`, same password and PIN. A new branch: http://localhost:8000/admin > the clinic > **Add a branch**.
+2. **One WhatsApp number for both.** On the All clinics page open the branch and switch on "Same WhatsApp and call number". Then Clinic owner > **Try it** asks "Which branch?".
+3. **Phone scans, laptop prints.** Front desk > Settings > **Staff phone** > Connect a phone, and scan the code with your phone (same Wi-Fi). Press **Scan QR**. Without https the camera cannot open by itself, so press **Take a photo of the QR**. On the server with https it opens directly. Clinic owner > Settings > **Features** chooses: ask on the phone, print at once, or ask on the laptop.
+4. **Own paper.** Clinic owner > **Slip** > **Own size**, type the width and height, then **Only name and age**.
+5. **Second code.** On http://localhost:8000/admin press **Set it up**. Do this on the real server on the first day.
+
+To print without the print window: see the last lines of this page.
+
+## What came in 1.5 (5 minutes)
 
 1. **Papers.** Your page, http://localhost:8000/admin > **Papers**. The leaflet for the doctor and the page for the counter are in English and Telugu, the list for the day of installation is for you. Press **Print or save as PDF**, paper A4, and switch on **Background graphics**.
 2. **Server.** When you have the Oracle account, follow [server/README.md](server/README.md).

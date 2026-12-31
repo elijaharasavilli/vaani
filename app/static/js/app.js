@@ -1,6 +1,7 @@
 import { render } from './preact.js';
 import { html, useState, useEffect, get, post, setLang, setLangs, whenLocked, Loading, T, oops, dress, BOX } from './core.js';
 import { PracticeBar } from './practice.js';
+import { BranchBar } from './branches.js';
 import { ClinicLogin, Who } from './signin.js';
 import { Desk } from './desk.js';
 import { Doctor } from './doctor.js';
@@ -28,7 +29,7 @@ function App() {
   if (!me.person) return html`<${Who} me=${me} done=${load} out=${() => setMe(null)}/>`;
   const lock = async () => { try { await post('/api/lock'); setLang('en'); await load(); } catch (e) { oops(e); } };
   const Page = { desk: Desk, doctor: Doctor, owner: Owner }[me.person.role];
-  return html`${me.kind === 'practice' && html`<${PracticeBar} me=${me} reload=${load}/>`}<${Page} me=${me} lock=${lock} reload=${load} key=${me.person.id}/>`;
+  return html`${me.kind === 'practice' && html`<${PracticeBar} me=${me} reload=${load}/>`}${me.branch && html`<${BranchBar} me=${me} reload=${load}/>`}<${Page} me=${me} lock=${lock} reload=${load} key=${`${me.person.id}.${me.branch?.at || 0}`}/>`;
 }
 render(html`<${App}/>`, document.getElementById('root'));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy import delete, select
 
 from . import backup, calls, clock, config, db, live, photos, records, reports, sample, service, whatsapp
-from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Person, Visit
+from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Person, PrintJob, Visit
 from .settings import minutes, sessions_on
 
 log = logging.getLogger("app.jobs")
@@ -82,6 +82,7 @@ def once() -> int:
                 n = closed + reminders(s, clinic, now) + daily_numbers(s, clinic, now)
                 calls.forget_old(s, clinic, now)
                 s.execute(delete(Camera).where(Camera.clinic_id == cid, Camera.ends < now))
+                s.execute(delete(PrintJob).where(PrintJob.clinic_id == cid, PrintJob.at < now - timedelta(days=1)))
                 s.execute(delete(Device).where(Device.clinic_id == cid, Device.seen < now - timedelta(days=180)))
                 s.execute(delete(Code).where(Code.ends < now - timedelta(days=1)))
             n += forget(cid, now)

@@ -12,7 +12,7 @@ from sqlalchemy import Engine, inspect, text
 from sqlalchemy.schema import CreateColumn
 
 from . import config, vault
-from .models import Base
+from .models import Base, Locked, LockedJson
 
 log = logging.getLogger("app.upgrade")
 
@@ -30,7 +30,24 @@ def lock_old_files(_) -> None:
         path.unlink()
 
 
-STEPS = {2: lock_old_files}             # the number is the version of the data after the step
+def lock_words(con) -> None:
+    """1.6: names, phones and words of patients are locked in the database."""
+    for t in Base.metadata.sorted_tables:
+        cols = [c.name for c in t.columns if isinstance(c.type, (Locked, LockedJson))]
+        if not cols or not inspect(con).has_table(t.name):
+            continue
+        if con.dialect.name == "postgresql":
+            for c in cols:
+                con.execute(text(f"ALTER TABLE {t.name} ALTER COLUMN {c} TYPE TEXT USING {c}::text"))
+        keys = [k.name for k in t.primary_key]
+        for row in con.execute(text(f"SELECT {', '.join(dict.fromkeys([*keys, *cols]))} FROM {t.name}")).mappings().all():
+            new = {c: vault.lock_word(row[c]) for c in cols if row[c] and not row[c].startswith(vault.WORD)}
+            if new:
+                con.execute(text(f"UPDATE {t.name} SET {', '.join(f'{c} = :new_{c}' for c in new)} WHERE {' AND '.join(f'{k} = :key_{k}' for k in keys)}"),
+                            {f"new_{c}": v for c, v in new.items()} | {f"key_{k}": row[k] for k in keys})
+
+
+STEPS = {2: lock_old_files, 3: lock_words}             # the number is the version of the data after the step
 LATEST = max(STEPS)
 
 
@@ -68,6 +85,12 @@ def run(engine: Engine) -> None:
             STEPS[number](con)
         con.execute(text("DELETE FROM meta WHERE key = 'data'"))
         con.execute(text("INSERT INTO meta (key, value) VALUES ('data', :v)"), {"v": str(LATEST)})
+    if old and now < 3 and engine.dialect.name == "sqlite" and engine.url.database:
+        import sqlite3
+        lite = sqlite3.connect(engine.url.database, isolation_level=None)      # the old readable words also leave the empty space of the file
+        lite.execute("VACUUM")
+        lite.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        lite.close()
 
 
 def _whole(engine: Engine) -> bytes:
@@ -88,6 +111,8 @@ def _whole(engine: Engine) -> bytes:
 
 def check_key(engine: Engine) -> None:
     """Stops at once when the key does not belong to this data, before anything is locked with a wrong one."""
+    if not inspect(engine).has_table("meta"):
+        return
     with engine.begin() as con:
         kept = con.execute(text("SELECT value FROM meta WHERE key = 'key_check'")).scalar()
         if kept is None:

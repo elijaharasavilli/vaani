@@ -15,7 +15,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Request, Response
 from sqlalchemy import func, select
 
-from . import chat, config, db, live, photos, service
+from . import branches, chat, config, db, live, photos, service
 from .models import Clinic, Message
 
 log = logging.getLogger("app.whatsapp")
@@ -27,7 +27,7 @@ def e164(phone: str) -> str:
 
 
 def clinic_for(s, number_id: str) -> Clinic | None:
-    return next((c for c in s.scalars(select(Clinic).where(Clinic.active)) if (c.plan or {}).get("wa_number_id") == number_id), None)
+    return next((c for c in s.scalars(select(Clinic).where(Clinic.active)) if number_id and (c.plan or {}).get("wa_number_id") == number_id), None)
 
 
 def headers() -> dict:
@@ -43,7 +43,7 @@ def send_waiting(client: httpx.Client, most: int = 40) -> int:
     for mid, cid, phone, kind, text, media in rows:
         with db.work() as s:
             clinic = s.get_one(Clinic, cid)
-            number = (clinic.plan or {}).get("wa_number_id")
+            number = branches.wa_number(s, clinic)
             now = service.now_at(clinic)
             last = s.scalar(select(func.max(Message.at)).where(Message.clinic_id == cid, Message.phone == phone, Message.kind == "in"))
         ok = False
@@ -118,9 +118,14 @@ def one(number_id: str, m: dict) -> None:
         if s.scalar(select(Message.id).where(Message.clinic_id == clinic.id, Message.media == ref)):
             return
         s.add(Message(clinic_id=clinic.id, phone=service.clean_phone(m["from"]), kind="ref", text="", media=ref, state="got", at=service.now_at(clinic)))
-        cid = clinic.id
+        text = (m.get("text") or {}).get("body", "") or (m.get("button") or {}).get("text", "")
+        now = service.now_at(clinic)
+        there, text, question = branches.choose(s, clinic, m["from"], text, now)      # one number for several branches
+        if there is None:
+            branches.ask_back(s, clinic, m["from"], text, question, now)
+            return
+        cid = there.id
     file = fetch_photo(m["image"]["id"], cid) if m.get("type") == "image" else None
-    text = (m.get("text") or {}).get("body", "") or (m.get("button") or {}).get("text", "")
     with db.work() as s:
         chat.hear(s, s.get_one(Clinic, cid), m["from"], text, "whatsapp", file)
     live.ring(cid)

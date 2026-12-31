@@ -19,14 +19,13 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as Db
 
-from . import config, db, live, photos, saying, security, service
+from . import branches, config, db, guard, live, photos, saying, security, service
 from .models import Clinic, Device, Log, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
 from .settings import (
-    PAPERS,
     ClinicSettings,
     DoctorSettings,
     StaffSettings,
@@ -53,6 +52,10 @@ class Who:
     device: Device
     person: Person | None
     now: datetime
+    home: Clinic | None = None           # the clinic this device belongs to, when somebody looks into another branch
+
+    def __post_init__(self):
+        self.home = self.home or self.clinic
 
     def need(self, *roles: str) -> Person:
         if self.person is None:
@@ -97,10 +100,18 @@ def who(request: Request, clinic_key: Annotated[str | None, Cookie()] = None, x_
         now = service.now_at(clinic)
         person = s.get(Person, d.person_id) if d.person_id else None
         if person and clinic.kind != "practice" and (not person.active or now - d.seen > timedelta(minutes=lock_after(clinic, person))):
-            d.person_id = person = None
+            d.person_id = d.at_id = person = None
+        home = clinic
+        if d.at_id:                                   # an owner or a doctor looks into another branch
+            from . import branches
+            found = branches.seen_as(s, home, person, d.at_id) if person else None
+            if found:
+                clinic, person = found
+            else:
+                d.at_id = None
         if x_quiet != "1" or d.only == "tv":          # a screen refreshing by itself is not a person working
             d.seen = now
-        yield Who(s, clinic, d, person, now)
+        yield Who(s, clinic, d, person, now, home)
 
 
 # scope="function": the work is saved before the answer leaves, so the next request always sees it
@@ -122,7 +133,8 @@ class ClinicLogin(BaseModel):
 
 
 @api.post("/clinic/login")
-def clinic_login(body: ClinicLogin, response: Response):
+def clinic_login(body: ClinicLogin, request: Request, response: Response):
+    guard.slow_down(request, 40, 600, "login")
     wrong = None
     with db.work() as s:
         clinic = s.scalar(select(Clinic).where(Clinic.username == body.username.strip().lower()))
@@ -143,6 +155,7 @@ def clinic_login(body: ClinicLogin, response: Response):
             response.set_cookie(COOKIE, key, httponly=True, samesite="lax", secure=config.SECURE_COOKIES,
                                 max_age=180 * 86400 if body.keep else None, path="/")
     if wrong:                       # raised after the wrong try is saved
+        guard.wrong_password("clinic")
         raise wrong
     return {"ok": True}
 
@@ -167,7 +180,7 @@ def me(w: Me):
     return {"tv": tv, "clinic": {"name": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area},
             "people": [card(p, c) for p in people], "person": card(w.person, c) if w.person else None, "langs": c.langs,
             "prefs": own_prefs(w.person, c) if w.person else {"lang": "en", "text_size": 0},
-            "features": c.features.model_dump(), "demo": service.is_demo(w.clinic), "testing": service.testing(w.clinic), "look": service.look(w.clinic), "kind": w.clinic.kind,
+            "features": c.features.model_dump(), "demo": service.is_demo(w.clinic), "testing": service.testing(w.clinic), "look": service.look(w.clinic), "kind": w.clinic.kind, "branch": branches.choices(w.s, w.home, w.s.get(Person, w.device.person_id) if w.person else None, w.clinic),
             "phone": None if tv else phone_card(w), "now": w.now.isoformat()}
 
 
@@ -246,13 +259,14 @@ def pin_first(body: FirstPin, w: Me):
     if wrong:
         return wrong
     p.pin, p.start = security.hide(body.new), None
+    branches.same_pin(w.s, p)
     w.log("pin_changed", about=p.id)
     return let_in(w, p)
 
 
 @api.post("/lock")
 def lock(w: Me):
-    w.device.person_id = None
+    w.device.person_id = w.device.at_id = None
     return {"ok": True}
 
 
@@ -270,6 +284,7 @@ def pin_change(body: NewPin, w: Me):
     if bad:
         raise Problem(bad)
     p.pin = security.hide(body.new)
+    branches.same_pin(w.s, p)
     w.log("pin_changed", about=p.id)
     return {"ok": True}
 
@@ -293,7 +308,7 @@ def desk(w: Me):
     out = {"now": w.now.isoformat(), "day": service.say_day(day), "features": c.features.model_dump(),
            "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "late_after": c.queue.late_after,
            "late_choices": c.queue.late_choices, "tv": c.tv.model_dump(), "doctors": [], "visits": [],
-           "check": print_check(w, c), "wait_list": waiting_rows(w, day), "paused": c.booking.paused, "callers": callers(w) if c.booking.calls else 0}
+           "check": print_check(w, c), "jobs": print_jobs(w), "wait_list": waiting_rows(w, day), "paused": c.booking.paused, "callers": callers(w) if c.booking.calls else 0}
     pictures: dict[int, list[int]] = {}
     for vid, sid in w.s.execute(select(Slip.visit_id, Slip.id).where(Slip.clinic_id == w.clinic.id, Slip.day == day, Slip.kind == "slip").order_by(Slip.id)):
         pictures.setdefault(vid, []).append(sid)
@@ -331,6 +346,11 @@ def desk(w: Me):
                      "back": service.back_words(line_row, w.now), "again": line_row.again, "late": line_row.late_minutes}
         out["doctors"].append(info)
     return out
+
+
+def print_jobs(w: Who) -> list[dict]:
+    from . import camera
+    return camera.jobs_of(w)
 
 
 def callers(w: Who) -> int:
@@ -398,16 +418,7 @@ class Scan(BaseModel):
 def scan(body: Scan, w: Me):
     """The QR of a booking, or of an old printed slip."""
     w.need("desk")
-    code = body.code.strip().rsplit("/", 1)[-1].upper()
-    v = w.s.scalar(select(Visit).where(Visit.code == code, Visit.clinic_id == w.clinic.id))
-    if v is None:
-        raise Problem("This QR is not from this clinic", 404)
-    if v.day != w.now.date():
-        nxt = w.s.scalar(select(Visit).where(Visit.patient_id == v.patient_id, Visit.clinic_id == w.clinic.id,
-                                             Visit.day == w.now.date(), Visit.state.in_(service.OPEN)))
-        if nxt is None:
-            raise Problem(f"{v.patient.name} has no token today. This slip is from {service.say_day(v.day)}", 409, "old")
-        v = nxt
+    v = service.scanned(w.s, w.clinic, body.code, w.now)
     return {"id": v.id, "state": v.state, "token": service.token(w.s.get_one(Person, v.doctor_id), v.number)}
 
 
@@ -512,13 +523,9 @@ def patients(w: Me, q: str = ""):
     """Search by name or phone. Counts only: the desk never gets old slips."""
     w.need("desk")
     q = q.strip()
-    sel = select(Patient).where(Patient.clinic_id == w.clinic.id, Patient.consent != "del")
-    if q:
-        digits = service.clean_phone(q)
-        like = Patient.name.icontains(q, autoescape=True)
-        sel = sel.where(or_(like, Patient.phone.contains(digits)) if len(digits) >= 3 else like)
+    digits = service.clean_phone(q)
     rows = []
-    for p in w.s.scalars(sel.order_by(Patient.id.desc()).limit(40)):
+    for p in service.search(w.s, (Patient.clinic_id == w.clinic.id) & (Patient.consent != "del"), q, digits if len(digits) >= 3 else ""):
         n, last = w.s.execute(select(func.count(), func.max(Visit.day)).where(Visit.patient_id == p.id,
                                                                               Visit.state == "done")).one()
         rows.append({"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "visits": n,
@@ -577,10 +584,10 @@ def consent(vid: int, body: Consent, w: Me):
 def slip_file(sid: int, w: Me):
     p = w.need("doctor", "desk")
     x = w.s.get(Slip, sid)
-    if x is None or x.clinic_id != w.clinic.id:
+    if x is None or (p.role == "desk" and x.clinic_id != w.clinic.id):
         raise Problem("Not found", 404)
     if p.role == "doctor":
-        if x.doctor_id != p.id:
+        if x.doctor_id not in {t.id for t in branches.twins(w.s, p)}:       # the same doctor in another branch
             raise Problem("Not found", 404)
     else:
         v = w.s.get(Visit, x.visit_id) if x.visit_id else None
@@ -606,8 +613,7 @@ def print_slip(vid: int, w: Me):
 def slip_data(w: Who, v: Visit) -> dict:
     d = w.s.get_one(Person, v.doctor_id)
     design = service.doc_conf(d).slip or service.conf(w.clinic).slip
-    mm = PAPERS[design.paper]
-    return {"design": design.model_dump(), "mm": mm, "qr": qr_svg(v.code), "token": service.token(d, v.number),
+    return {"design": design.model_dump(), "mm": design.size, "qr": qr_svg(v.code), "token": service.token(d, v.number),
             "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area, "look": service.look(w.clinic),
             "doctor": ", ".join(x for x in (d.name, d.degree) if x), "reg": d.reg_no, "name": v.patient.name,
             "age": " / ".join(str(x) for x in (v.patient.age, v.patient.sex) if x not in (None, "")),
@@ -621,7 +627,7 @@ def print_test(w: Me, doctor: int = 0):
     docs = service.doctors_of(w.s, w.clinic)
     d = next((x for x in docs if x.id == doctor), docs[0] if docs else None)
     design = (service.doc_conf(d).slip if d else None) or service.conf(w.clinic).slip
-    return {"design": design.model_dump(), "mm": PAPERS[design.paper], "qr": qr_svg("VTEST23456789"), "token": f"{d.letter if d else 'A'}14",
+    return {"design": design.model_dump(), "mm": design.size, "qr": qr_svg("VTEST23456789"), "token": f"{d.letter if d else 'A'}14",
             "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area, "look": service.look(w.clinic), "doctor": ", ".join(x for x in (d.name, d.degree) if x) if d else "Dr. Sample",
             "reg": d.reg_no if d else "", "name": "Sample Patient", "age": "34 / M", "date": service.say_day(w.now.date()),
             "reference": (config.FILES / str(w.clinic.id) / f"reference-{doctor}.jpg").exists()}
@@ -649,7 +655,7 @@ def spare_tokens(w: Who) -> list[dict]:
             code = security.code()
             tokens.append({"number": n, "code": code, "qr": qr_svg(code), "token": service.token(d, n)})
         out.append({"doctor": d.id, "session": x.id, "tokens": tokens,
-                    "slip": {"design": design.model_dump(), "mm": PAPERS[design.paper], "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names),
+                    "slip": {"design": design.model_dump(), "mm": design.size, "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names),
                              "area": w.clinic.area, "look": service.look(w.clinic), "doctor": ", ".join(t for t in (d.name, d.degree) if t), "reg": d.reg_no, "date": service.say_day(w.now.date())}})
     return out
 
@@ -780,9 +786,12 @@ def door(body: DoorIn, w: Me):
 
 # ---------------------------------------------------------------- the doctor
 def slips_for(w: Who, doctor: Person, patient: Patient) -> list[dict]:
-    rows = w.s.scalars(select(Slip).where(Slip.patient_id == patient.id, Slip.doctor_id == doctor.id)
+    """The old slips, newest first. Those from another branch where the same doctor sits are there too."""
+    mine, them = branches.twins(w.s, doctor), branches.same_patient(w.s, doctor, patient)
+    rows = w.s.scalars(select(Slip).where(Slip.patient_id.in_([p.id for p in them]), Slip.doctor_id.in_([d.id for d in mine]))
                        .order_by(Slip.day.desc(), Slip.added.desc(), Slip.page))
-    return [{"id": x.id, "day": service.say_day(x.day), "kind": x.kind, "page": x.page, "star": x.star,
+    other = {c: branches.place(w.s.get_one(Clinic, c)) for c in {d.clinic_id for d in mine} - {w.clinic.id}}
+    return [{"id": x.id, "branch": other.get(x.clinic_id), "day": service.say_day(x.day), "kind": x.kind, "page": x.page, "star": x.star,
              "from_patient": x.from_patient, "today": x.day == w.now.date() and x.kind == "slip"} for x in rows]
 
 
@@ -891,9 +900,11 @@ def star(sid: int, body: Star, w: Me):
     """One star for each patient. The starred slip opens first."""
     d = w.need("doctor")
     x = w.s.get(Slip, sid)
-    if x is None or x.doctor_id != d.id:
+    mine = [t.id for t in branches.twins(w.s, d)]
+    if x is None or x.doctor_id not in mine:
         raise Problem("Not found", 404)
-    for y in w.s.scalars(select(Slip).where(Slip.patient_id == x.patient_id, Slip.doctor_id == d.id, Slip.star)):
+    them = branches.same_patient(w.s, d, w.s.get_one(Patient, x.patient_id))
+    for y in w.s.scalars(select(Slip).where(Slip.patient_id.in_([p.id for p in them]), Slip.doctor_id.in_(mine), Slip.star)):
         y.star = False
     x.star = body.on
     changed(w)
@@ -1000,7 +1011,7 @@ async def live_updates(request: Request, clinic_key: Annotated[str | None, Cooki
             d = s.scalar(select(Device).where(Device.key == security.key_hash(practice_key(request) or clinic_key or "")))
             if d is None:
                 raise Problem("Please sign in to your clinic", 401, "signin")
-            return d.clinic_id
+            return d.at_id or d.clinic_id
     cid = await asyncio.to_thread(clinic_id)
     live.loop = asyncio.get_running_loop()
     q = live.join(cid)

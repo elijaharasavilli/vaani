@@ -118,6 +118,22 @@ export function Desk({ me, lock, reload }) {
       if (!again) toast(T('{t} is printed. It joins the queue when the internet is back.', { t: v.token }));
     }
   };
+  // a staff phone scanned a QR: this laptop prints the slip, one after the other
+  const taken = useRef(new Set()), row = useRef(Promise.resolve());
+  const job = (j) => {
+    if (taken.current.has(j.id)) return;
+    taken.current.add(j.id);
+    row.current = row.current.then(async () => {
+      let r;
+      try { r = await post(`/api/print-jobs/${j.id}/take`); } catch (e) { taken.current.delete(j.id); if (e.kind !== 'again') oops(e); return; }
+      try {
+        live.load(); await printSlips([r.slip]); await post(`/api/print-jobs/${j.id}/end`, { ok: true });
+        toast(T('{t} is printed and in the queue', { t: j.token }), r.new ? { undo: () => post(`/api/visit/${r.visit}/arrive/undo`).then(() => live.load(), oops) } : {});
+      } catch (e) { post(`/api/print-jobs/${j.id}/end`, { ok: false }).catch(() => {}); oops(e); }
+    });
+  };
+  const jobs = offline ? [] : live.data?.jobs || [], asking = jobs.find((j) => j.ask && !taken.current.has(j.id));
+  useEffect(() => { jobs.filter((j) => !j.ask).forEach(job); }, [live.data]);
   const found = useRef();
   const savePrefs = async (x) => { try { await api('PATCH', '/api/prefs', x); setPrefs({ ...prefs, ...x }); await reload(); } catch (e) { oops(e); } };
   const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ...(me.phone?.way !== 'off' ? [['calls', 'phone', T('Calls')]] : []), ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
@@ -127,11 +143,12 @@ export function Desk({ me, lock, reload }) {
     ${view === 'pat' && html`<${Patients}/>`}
     ${view === 'calls' && html`<${Calls}/>`}
     ${view === 'rep' && html`<header class="top"><h1>${T('Report')}</h1></header><${Report} names/>`}
-    ${view === 'set' && html`<header class="top"><h1>${T('Settings')}</h1></header><div class="set"><${LangAndSize} prefs=${prefs} save=${savePrefs}/><section class="card"><h2>${T('Printer')}</h2><p class="mut">${T('Print one test slip and look at it.')}</p><button type="button" class="btn w" onClick=${() => setModal(['check'])}><${Icon} n="printer"/>${T('Print a test slip')}</button><${ChangePin}/><p class="mut sm" style="margin-top:22px">${T('Timings, fees and the slip are changed by the clinic owner.')}</p></section>${!TRY && html`<section class="card"><${JoinTv}/></section><${PracticeCard}/>`}</div>`}
+    ${view === 'set' && html`<header class="top"><h1>${T('Settings')}</h1></header><div class="set"><${LangAndSize} prefs=${prefs} save=${savePrefs}/><section class="card"><h2>${T('Printer')}</h2><p class="mut">${T('Print one test slip and look at it.')}</p><button type="button" class="btn w" onClick=${() => setModal(['check'])}><${Icon} n="printer"/>${T('Print a test slip')}</button><${ChangePin}/><p class="mut sm" style="margin-top:22px">${T('Timings, fees and the slip are changed by the clinic owner.')}</p></section>${!TRY && html`<section class="card"><h2>${T('Staff phone')}</h2><p class="mut" style="margin-bottom:14px">${T('Scan a patient’s QR with the phone, and this laptop prints the slip. The phone also takes the photos.')}</p><button type="button" class="btn w" onClick=${() => setModal(['cam'])}><${Icon} n="smartphone"/>${cam?.used ? T('The phone is connected') : T('Connect a phone')}</button><p class="mut sm" style="margin-top:14px">${T('Keep this page open here. To print without the print window, ask for the one time Chrome setting.')}</p></section><section class="card"><${JoinTv}/></section><${PracticeCard}/>`}</div>`}
     ${modal?.[0] === 'walkin' && html`<${WalkIn} data=${data} offline=${offline} walkOffline=${walkOffline} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
     ${modal?.[0] === 'papers' && html`<${Papers} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'edit' && html`<${Edit} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
-    ${modal?.[0] === 'scan' && html`<${ScanBox} close=${() => setModal(null)} found=${(c) => { setModal(null); found.current?.(c); }}/>`}
+    ${modal?.[0] === 'scan' && html`<${ScanBox} close=${() => setModal(null)} phone=${() => setModal(['cam'])} found=${(c) => { setModal(null); found.current?.(c); }}/>`}
+    ${asking && html`<${Modal} title=${T('Print this slip?')} close=${() => post(`/api/print-jobs/${asking.id}/end`, { ok: false }).then(() => live.load(), oops)}><div style="text-align:center;padding:4px 0 20px"><b style="display:block;font-size:56px;line-height:1.1;font-weight:700">${asking.token}</b><span style="font-size:21px;font-weight:600">${asking.name}${asking.age !== null ? `, ${asking.age}` : ''}</span></div><div class="row"><button type="button" autofocus class="btn" style="flex:1;min-height:58px" onClick=${() => { job(asking); live.load(); }}><${Icon} n="printer"/>${T('Print slip')}</button><button type="button" class="btn w" style="flex:1" onClick=${() => post(`/api/print-jobs/${asking.id}/end`, { ok: false }).then(() => live.load(), oops)}>${T('Not now')}</button></div><//>`}
     ${modal?.[0] === 'check' && html`<${PrintCheck} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'cam' && html`<${PhoneCamera} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'nophoto' && html`<${NoPhoto} data=${data} live=${live} phone=${() => setModal(['cam'])} close=${() => setModal(null)}/>`}
@@ -268,8 +285,8 @@ function PhoneCamera({ close }) {
   useEffect(() => { post('/api/camera').then(setX).catch((e) => { oops(e); close(); }); }, []);
   useEffect(() => { if (!x) return; const t = setInterval(() => get('/api/camera', { quiet: true }).then((r) => setOn(r.used)).catch(() => {}), 1500); return () => clearInterval(t); }, [x]);
   const off = async () => { try { await post('/api/camera/off'); } catch (e) { oops(e); } close(); };
-  return html`<${Modal} title=${T('Phone as camera')} close=${close}>${on ? html`<div style="text-align:center;padding:14px 0"><span class="av" style="width:74px;height:74px;margin:0 auto 14px;background:var(--g);color:#fff"><${Icon} n="check" s="34"/></span><p style="font-size:19px;font-weight:600">${T('The phone is connected')}</p><p class="mut" style="margin-top:6px;font-size:16px">${T('The patient you open here is first on the phone. It works until tonight.')}</p></div><div class="row"><button type="button" class="btn" style="flex:1" onClick=${close}>${T('Done')}</button><button type="button" class="btn w" style="flex:1" onClick=${off}>${T('Stop the phone')}</button></div>`
-    : html`<p class="mut" style="font-size:16px">${T('Open the camera of the staff phone and point it here. Nothing to install.')}</p>${x && html`<div style="width:240px;margin:18px auto" role="img" aria-label="QR" dangerouslySetInnerHTML=${{ __html: x.qr }}></div>${/localhost|127\.0\.0/.test(x.url) && html`<p class="off sm">${T('This address works only on this computer. A phone needs the real web address.')}</p>`}`}<p class="mut sm" style="text-align:center">${T('The phone can only add photos of today. It cannot open old slips.')}</p>`}<//>`;
+  return html`<${Modal} title=${T('Staff phone')} close=${close}>${on ? html`<div style="text-align:center;padding:14px 0"><span class="av" style="width:74px;height:74px;margin:0 auto 14px;background:var(--g);color:#fff"><${Icon} n="check" s="34"/></span><p style="font-size:19px;font-weight:600">${T('The phone is connected')}</p><p class="mut" style="margin-top:6px;font-size:16px">${T('Scan a QR there and this laptop prints. It works until tonight.')}</p></div><div class="row"><button type="button" class="btn" style="flex:1" onClick=${close}>${T('Done')}</button><button type="button" class="btn w" style="flex:1" onClick=${off}>${T('Stop the phone')}</button></div>`
+    : html`<p class="mut" style="font-size:16px">${T('Open the camera of the staff phone and point it here. Nothing to install.')}</p>${x && html`<div style="width:240px;margin:18px auto" role="img" aria-label="QR" dangerouslySetInnerHTML=${{ __html: x.qr }}></div>${/localhost|127\.0\.0/.test(x.url) && html`<p class="off sm">${T('This address works only on this computer. A phone needs the real web address.')}</p>`}`}<p class="mut sm" style="text-align:center">${T('The phone can only scan and take photos for today. It cannot open old slips.')}</p>`}<//>`;
 }
 
 function NoPhoto({ data, live, phone, close }) {

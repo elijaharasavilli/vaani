@@ -161,7 +161,8 @@ def doors():
     from app.camera import camera
     from app.owner import owner
     from app.records import records
-    out = [(m, r.path) for part in (api, records, owner, camera, admin) for r in part.routes for m in r.methods if m != "HEAD"]
+    from app.branches import pages
+    out = [(m, r.path) for part in (api, records, owner, camera, pages, admin) for r in part.routes for m in r.methods if m != "HEAD"]
     assert len(out) > 60                                    # the list is real, this test once checked nothing
     return out
 
@@ -176,7 +177,7 @@ def test_every_door_needs_a_login(clinic):
     for m, path in doors():
         if path in free:
             continue
-        url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{cid}", "1").replace("{doctor}", "0")
+        url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{jid}", "1").replace("{cid}", "1").replace("{doctor}", "0")
         if "photo" in url or "papers" in url or ("reference" in url or "logo" in url) and m == "POST":
             got = c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
@@ -186,11 +187,11 @@ def test_every_door_needs_a_login(clinic):
 
 def test_a_locked_screen_opens_nothing(clinic):
     s = Screen("one", None)
-    open_ok = {"/api/me", "/api/pin", "/api/pin/first", "/api/lock", "/api/live", "/api/tv", "/api/door", "/api/cam", "/api/cam/photo", "/api/clinic/login", "/api/clinic/logout"}
+    open_ok = {"/api/me", "/api/pin", "/api/pin/first", "/api/lock", "/api/live", "/api/tv", "/api/door", "/api/cam", "/api/cam/photo", "/api/cam/scan", "/api/cam/print", "/api/cam/job/{jid}", "/api/cam/job/{jid}/stop", "/api/clinic/login", "/api/clinic/logout"}
     for m, path in doors():
         if path in open_ok or path.startswith("/api/admin"):
             continue
-        url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{doctor}", "0")
+        url = path.replace("{vid}", "1").replace("{sid}", "1").replace("{pid}", "1").replace("{did}", "1").replace("{jid}", "1").replace("{cid}", "1").replace("{doctor}", "0")
         if "photo" in url or "papers" in url or ("reference" in url or "logo" in url) and m == "POST":
             got = s.c.request(m, url, files={"file": b"x", "files": b"x"}, data={"phone": "9840012345", "visit": "1"})
         else:
