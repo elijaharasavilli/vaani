@@ -28,6 +28,7 @@ def screen(w: Me):
 
     def show(v: Visit, d: Person) -> dict:
         return {"id": v.id, "token": service.token(d, v.number), "number": v.number, "letter": d.letter,
+                "slow": v.soon_at is not None or service.is_senior(c, v.patient.age),       # say it slower. The TV never shows or says why
                 "name": v.patient.name if names else None, "say": saying.in_english(v.patient.name) if names else None}
     for d in service.doctors_of(w.s, w.clinic):
         x, running = service.session_now(w.clinic, d, w.now)

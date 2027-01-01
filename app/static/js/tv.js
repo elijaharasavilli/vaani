@@ -29,7 +29,7 @@ export function Tv({ me }) {
       const again = now[r.id].who === old[r.id]?.who, { text, then } = sentences(tv, r, again);
       setFlash((f) => ({ ...f, [r.id]: now[r.id].who + r.again }));
       if (!on) return;
-      line.current = line.current.then(() => call(text, { ...tv, then, online: !offline && navigator.onLine })).then((by) => setMute(tv.voice && !by)).catch(() => setMute(true));
+      line.current = line.current.then(() => call(text, { ...tv, ...(r.current.slow ? { speed: 'slow', times: Math.max(2, tv.times) } : {}), then, online: !offline && navigator.onLine })).then((by) => setMute(tv.voice && !by)).catch(() => setMute(true));
     });
   }, [d]);
   useEffect(() => { let w; const ask = async () => { try { w = await navigator.wakeLock?.request('screen'); } catch { /* not allowed, the screen may sleep */ } }; if (on) ask(); const f = () => on && !document.hidden && ask(); document.addEventListener('visibilitychange', f); return () => { document.removeEventListener('visibilitychange', f); w?.release?.(); }; }, [on]);

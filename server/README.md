@@ -39,7 +39,7 @@ On the laptop, in PowerShell. Write your own key file name and IP number.
 mkdir $HOME\keys
 move $HOME\Downloads\ssh-key-*.key $HOME\keys\clinturn.key
 icacls $HOME\keys\clinturn.key /inheritance:r /grant:r "$($env:USERNAME):R"
-scp -i $HOME\keys\clinturn.key E:\Projects\clinturn-1.6.0.zip ubuntu@YOUR-IP:
+scp -i $HOME\keys\clinturn.key E:\Projects\clinturn-1.7.0.zip ubuntu@YOUR-IP:
 ssh -i $HOME\keys\clinturn.key ubuntu@YOUR-IP
 ```
 
@@ -48,7 +48,7 @@ The first time it asks "Are you sure": type `yes`. Now the lines are typed on th
 ## 5. Install
 
 ```
-python3 -m zipfile -e clinturn-1.6.0.zip .
+python3 -m zipfile -e clinturn-1.7.0.zip .
 sudo bash clinturn/server/install.sh
 ```
 

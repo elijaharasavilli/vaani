@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session as Db
 
-from . import branches, photos, service
+from . import branches, merge, photos, service
 from .api import Me, Who, same_site, slips_for, try_secret
-from .models import Call, Chat, Feedback, Forget, Message, Patient, Person, Slip, Visit, Waiting
+from .models import Call, Chat, Feedback, Forget, Join, Message, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
 
 records = APIRouter(prefix="/api/doctor", dependencies=[Depends(same_site)])
@@ -37,15 +37,12 @@ def own(w: Who, d: Person, pid: int) -> Patient:
 @records.get("/patients")
 def search(w: Me, q: str = ""):
     d = w.need("doctor")
-    q = " ".join(q.split())[:80]
-    digits = service.clean_phone(q)
-    by_phone = len(digits) >= 3
-    people = service.search(w.s, (Patient.clinic_id == w.clinic.id) & mine(d), "" if by_phone else q, digits if by_phone else "", 30)
+    people = service.search(w.s, (Patient.clinic_id == w.clinic.id) & mine(d), q, 30)
     ids = [p.id for p in people]
     last = dict(w.s.execute(select(Visit.patient_id, func.max(Visit.day)).where(Visit.doctor_id == d.id, Visit.patient_id.in_(ids), Visit.arrived_at.is_not(None))
                             .group_by(Visit.patient_id)).all())
     count = dict(w.s.execute(select(Slip.patient_id, func.count()).where(Slip.doctor_id == d.id, Slip.patient_id.in_(ids)).group_by(Slip.patient_id)).all())
-    rows = [{"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "slips": count.get(p.id, 0),
+    rows = [{"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "pno": service.pno(p), "area": p.area, "slips": count.get(p.id, 0),
              "last": service.say_day(last[p.id]) if p.id in last else None, "_": last.get(p.id, date.min)} for p in people]
     rows.sort(key=lambda r: r.pop("_"), reverse=True)
     return {"rows": rows}
@@ -58,7 +55,8 @@ def open_file(pid: int, w: Me):
     w.log("file_open", note=f"patient {p.id}")
     going = w.s.get(Forget, (d.id, p.id))
     nxt = w.s.scalar(select(func.min(Visit.day)).where(Visit.patient_id == p.id, Visit.doctor_id == d.id, Visit.day >= w.now.date(), Visit.state == "booked"))
-    return {"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "allergy": p.allergy, "slips": slips_for(w, d, p),
+    return {"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "pno": service.pno(p), "area": p.area, "allergy": p.allergy, "slips": slips_for(w, d, p),
+            "joined": merge.joined(w, p),
             "missing": photo_missing(w, d, p), "booked": service.say_day(nxt) if nxt else None, "forget": service.say_day(going.on) if going else None}
 
 
@@ -78,7 +76,7 @@ def copy(pid: int, w: Me):
     p = own(w, d, pid)
     who, them = {x.id: x for x in branches.twins(w.s, d)}, [x.id for x in branches.same_patient(w.s, d, p)]
     visits = w.s.scalars(select(Visit).where(Visit.patient_id.in_(them), Visit.doctor_id.in_(who)).order_by(Visit.day))
-    lines = [w.clinic.name, d.name, "", f"Name: {p.name}", f"Age: {p.age or '-'}", f"Sex: {p.sex or '-'}", f"Phone: {p.phone or '-'}", f"Allergy: {p.allergy or '-'}", "", "Visits"]
+    lines = [w.clinic.name, d.name, "", f"Name: {p.name}", f"Age: {p.age or '-'}", f"Sex: {p.sex or '-'}", f"Phone: {p.phone or '-'}", f"Patient number: {service.pno(p)}", f"Allergy: {p.allergy or '-'}", "", "Visits"]
     lines += [f"{service.say_day(v.day)}  token {service.token(who[v.doctor_id], v.number)}  {v.state}" + (f"  problem: {v.reason}" if v.reason else "")
               + (f"  fee: {v.fee}" if v.fee is not None else "") for v in visits]
     out = io.BytesIO()
@@ -154,7 +152,7 @@ def forget_now(s: Db, f: Forget) -> list[str]:
     s.execute(delete(Feedback).where(Feedback.visit_id.in_(ids)))
     s.execute(update(Call).where(Call.visit_id.in_(ids)).values(visit_id=None, name="", phone="", check=False))
     s.execute(delete(Waiting).where(Waiting.patient_id == p.id, Waiting.doctor_id == f.doctor_id))
-    s.execute(update(Visit).where(Visit.id.in_(ids)).values(patient_id=nobody.id, reason="", marks=[], reminded=True))
+    s.execute(update(Visit).where(Visit.id.in_(ids)).values(patient_id=nobody.id, answer="no", read=None, reason="", marks=[], reminded=True))
     s.delete(f)
     s.flush()
     others = s.scalar(select(Visit.id).where(Visit.patient_id == p.id, Visit.state != "cancelled")) or s.scalar(select(Slip.id).where(Slip.patient_id == p.id))
@@ -163,11 +161,15 @@ def forget_now(s: Db, f: Forget) -> list[str]:
         s.execute(delete(Message).where(Message.visit_id.in_(select(Visit.id).where(Visit.patient_id == p.id))))
         s.execute(delete(Waiting).where(Waiting.patient_id == p.id))
         s.execute(delete(Forget).where(Forget.patient_id == p.id))
-        s.execute(update(Visit).where(Visit.patient_id == p.id).values(patient_id=nobody.id, reason="", marks=[]))
-        family = p.phone and s.scalar(select(Patient.id).where(Patient.clinic_id == p.clinic_id, Patient.phone == p.phone, Patient.id != p.id))
-        if p.phone and not family:
-            s.execute(delete(Message).where(Message.clinic_id == p.clinic_id, Message.phone == p.phone))
-            s.execute(delete(Chat).where(Chat.clinic_id == p.clinic_id, Chat.phone == p.phone))
-            s.execute(delete(Call).where(Call.clinic_id == p.clinic_id, Call.phone == p.phone))
-        s.execute(delete(Patient).where(Patient.id == p.id))
+        s.execute(update(Visit).where(Visit.patient_id == p.id).values(patient_id=nobody.id, answer="no", read=None, reason="", marks=[]))
+        every = [p, *s.scalars(select(Patient).where(Patient.joined_id == p.id))]      # a record that was joined into this one goes too
+        them = [x.id for x in every]
+        s.execute(delete(Join).where(or_(Join.keep_id.in_(them), Join.gone_id.in_(them))))
+        for phone in {x.phone for x in every if x.phone}:
+            if s.scalar(select(Patient.id).where(Patient.clinic_id == p.clinic_id, Patient.phone == phone, Patient.id.not_in(them)).limit(1)):
+                continue                # somebody else of the family uses it
+            s.execute(delete(Message).where(Message.clinic_id == p.clinic_id, Message.phone == phone))
+            s.execute(delete(Chat).where(Chat.clinic_id == p.clinic_id, Chat.phone == phone))
+            s.execute(delete(Call).where(Call.clinic_id == p.clinic_id, Call.phone == phone))
+        s.execute(delete(Patient).where(Patient.id.in_(them)))
     return files

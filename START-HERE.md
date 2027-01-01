@@ -4,7 +4,7 @@ Do these steps once. In every step, run one line, wait until it finishes, then r
 
 ## 1. Unzip
 
-Unzip `clinturn-1.6.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
+Unzip `clinturn-1.7.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
 Open the folder, click the address bar at the top, type `powershell` and press Enter. A blue or black window opens, already inside the folder.
 
 ## 2. Check Python
@@ -80,7 +80,19 @@ Say this honestly if they ask: WhatsApp and phone calls are in test mode, they a
 
 Everything is in English. When a clinic wants Tamil or Telugu for its patients: Clinic owner > **Settings** > **Features** > **Languages for patients**. Then the poster, the booking page, the messages and the slip get that language too. The TV speaks English for now.
 
-## Try what is new in 1.6 (15 minutes)
+## Try what is new in 1.7 (15 minutes)
+
+To see the new sample patients, delete the folder `demo-data` once and start the demo again. Sign in as Selvi (front desk).
+
+1. **Seniors go in sooner.** In "Waiting", people from 65 have the mark **Senior**. Open one far down the list and press **Let this patient go sooner**: 2 others go in, then this one. **Undo** is in the small message. The button works for small babies, pregnant women and anybody who cannot sit long. **Go next** puts somebody first. The TV says the name twice and slowly, and never says why. Changes: Clinic owner > Settings > **Queue**.
+2. **No phone.** Press **Walk in** and type `Muru`. Two people named Murugan come up, with age, area and last visit. Tap one: nothing more to type. Every slip has a patient number like P-1205, and never a phone number. Next time scan the old slip and press **Give token and print**, on the laptop or on the staff phone.
+3. **The same person twice.** Sign in as Dr. Kavitha > Patients > open one > **Same person twice?** It can be undone.
+4. **Next visit boxes.** Print a slip, tick a box with a pen, and take the photo at the counter (or with the staff phone). The app shows the date, and you press **Yes**. A written number is shown big, and you check it. On a closed day it gives the next open day.
+5. **WhatsApp 3 days before.** The message asks: 1 book for me, 2 another day, 3 not coming. Pressing 1 gives the token at once. People without WhatsApp are on the page **Calls**.
+
+**Your own slip design does not change by itself.** In a design that was saved before, the boxes and the patient number are off. Clinic owner > **Slip** > What to print: set them to **Print** and drag them to an empty place. The boxes need 84 × 17 mm.
+
+## What came in 1.6 (15 minutes)
 
 1. **Branches.** Sign in as Clinic owner. On top you see T. Nagar and Velachery, and the page **Branches** shows both. Lock brings you home. Dr. A. Kavitha sits in both and opens the old slips in both. The branch has its own login: `malar-velachery`, same password and PIN. A new branch: http://localhost:8000/admin > the clinic > **Add a branch**.
 2. **One WhatsApp number for both.** On the All clinics page open the branch and switch on "Same WhatsApp and call number". Then Clinic owner > **Try it** asks "Which branch?".

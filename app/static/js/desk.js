@@ -8,6 +8,8 @@ import { Calls } from './calls.js';
 import { inside, nextStep, play, tvData } from './line.js';
 import { Rooms } from './rooms.js';
 import { JoinTv } from './join.js';
+import { readBoxes } from './boxes.js';
+import { NextVisit } from './next.js';
 
 const keep = { get: (k) => { try { return JSON.parse(localStorage.getItem(BOX + k)); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(BOX + k, JSON.stringify(v)); } catch { /* storage is full or off */ } } };
 const pad = (n) => String(n).padStart(2, '0');
@@ -16,11 +18,14 @@ const TAG = { waiting: ['g', 'Here'], booked: ['', 'Booked'], counter: ['a', 'Co
 export const BY = { whatsapp: 'WhatsApp', call: 'Phone call', online: 'Online', walkin: 'Walk in' };
 const COLORS = { whatsapp: '#0F5A48', call: '#8DB4EE', online: '#7FC1A9', walkin: '#B4C0BB' };
 const sexWord = (v) => [v.age, v.sex && T({ M: 'male', F: 'female', O: 'other' }[v.sex])].filter((x) => x !== null && x !== undefined && x !== '').join(', ');
+let BOXES = [7, 15, 30, 60];          // the numbers on the slip, from the clinic's settings
+const isSoon = (v) => v.soon_at !== null && v.soon_at !== undefined && !v.urgent;
+const who = (h) => [h.age !== null && h.age !== undefined && h.age !== '' ? T('Age {n}', { n: h.age }) : '', h.area, h.pno].filter(Boolean).join(' · ');
 const noPhoto = (v) => !v.slips?.length && v.consent !== 'no' && v.id > 0;
 /** One or more photos of today's slip. */
 async function sendPhotos(v, files) {
   for (const f of files) {
-    const b = new FormData(); b.append('file', await smaller(f)); b.append('kind', 'slip');
+    const b = new FormData(), read = await readBoxes(f, BOXES); b.append('file', await smaller(f)); b.append('kind', 'slip'); if (read) b.append('boxes', JSON.stringify(read));
     const r = await api('POST', `/api/visit/${v.id}/photo`, b);
     toast(r.blurred ? T('This photo looks blurred. Take one more.') : T('The photo is saved'), { bad: r.blurred });
   }
@@ -38,7 +43,8 @@ export function Desk({ me, lock, reload }) {
   const paperOf = (w, p = keep.get('pack')) => { const s = p?.spare?.find((x) => x.doctor === w.doctor)?.slip; return s && { ...s, name: w.name, age: [w.age, w.sex].filter((x) => x !== null && x !== '').join(' / '), token: w.token, qr: w.qr }; };
   const [steps, setSteps] = useState(() => keep.get('steps') || []), [again, setAgain] = useState({}), sending = useRef(false), pressing = useRef(false);
   const unsent = waitingSync.length + walks.length + steps.length > 0, off = offline || unsent;
-  const rows = walks.map((x) => ({ ...x, id: -x.number, token: x.token, state: 'waiting', offline: true, about: '', source: 'walkin', lane: 'ontime', come: x.at, arrived_at: x.at, come_at: '', allergy: '', slips: [], consent: '', old_done: true, calls: 0, due: 0, misses: 0, paper: paperOf(x) }));
+  const rows = walks.map((x) => ({ ...x, id: -x.number, token: x.token, state: 'waiting', offline: true, about: '', source: 'walkin', lane: 'ontime', come: x.at, arrived_at: x.at, soon_at: null, senior: x.age !== '' && x.age !== null && +x.age >= (live.data?.senior?.age ?? 65), pno: '', no_wa: false, come_at: '', allergy: '', slips: [], consent: '', old_done: true, calls: 0, due: 0, misses: 0, paper: paperOf(x) }));
+  if (live.data?.visit.boxes) BOXES = live.data.visit.boxes;
   const base = live.data || (offline ? keep.get('desk') : null), data = base && (unsent || Object.keys(again).length) ? play(base, { arrived: waitingSync, walks: rows, steps, again }) : base;
 
   // the TV window on this computer gets everything from here while there is no internet
@@ -58,6 +64,8 @@ export function Desk({ me, lock, reload }) {
   const saveSteps = (x) => { keep.set('steps', x); setSteps(x); };
   const press = async (d, kind, value) => {
     if (pressing.current) return;
+    const slow = kind === 'missing' && inside(data.visits, d.id), since = slow && slow.called_at ? (clinicTime() - new Date(slow.called_at)) / 1000 : 999;
+    if (slow && (slow.senior || slow.soon_at !== null) && since < 90 && !(await sure(T('Wait a little more?'), T('{t} was called only a moment ago and may need time to walk.', { t: slow.token }), T('Not here, call the next one')))) return;
     pressing.current = true;
     const cur = inside(data.visits, d.id), p = `/api/room/${d.id}/`, undo = (u, b) => () => post(p + u, b).then(() => live.load(), oops), who = nameOf(d);
     try {
@@ -86,7 +94,7 @@ export function Desk({ me, lock, reload }) {
   useEffect(() => { // the internet is back: tell the server who came meanwhile
     if (offline || !live.data || !unsent || sending.current) return;
     sending.current = true;
-    const send = { arrived: waitingSync, walkins: walks.map(({ doctor, session, number, code, name, phone, age, sex, lang, at }) => ({ doctor, session, number, code, name, phone, age, sex, lang, at })), steps };
+    const send = { arrived: waitingSync, walkins: walks.map(({ doctor, session, number, code, name, phone, age, sex, lang, at, area, way }) => ({ doctor, session, number, code, name, phone, age, sex, lang, at, area: area || '', no_wa: way === 'calls' })), steps };
     post('/api/desk/sync', send).then(async (r) => { await live.load(); keep.set('sync', []); setWaitingSync([]); keep.set('walks', []); setWalks([]); saveSteps([]); r.changes.forEach((c) => sure(T('One token changed'), T('{n} has {a} on the paper. It is {b} now. Please write the new token on the slip.', { n: c.name, a: c.old, b: c.new }), T('I wrote it'))); toast(r.done ? T('Internet is back. {n} arrivals are saved.', { n: r.done }) : T('Internet is back. Everything is saved.')); }).catch(() => {}).finally(() => { sending.current = false; });
   }, [offline, live.data, unsent]);
 
@@ -136,7 +144,7 @@ export function Desk({ me, lock, reload }) {
   useEffect(() => { jobs.filter((j) => !j.ask).forEach(job); }, [live.data]);
   const found = useRef();
   const savePrefs = async (x) => { try { await api('PATCH', '/api/prefs', x); setPrefs({ ...prefs, ...x }); await reload(); } catch (e) { oops(e); } };
-  const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ...(me.phone?.way !== 'off' ? [['calls', 'phone', T('Calls')]] : []), ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
+  const nav = [['today', 'layout-dashboard', T('Today')], ['pat', 'users', T('Patients')], ...(me.phone?.way !== 'off' || data?.to_call ? [['calls', 'phone', T('Calls')]] : []), ['rep', 'chart-column', T('Report')], ['set', 'settings', T('Settings'), 1]];
   return html`<${Shell} name=${me.clinic.name} nav=${nav} view=${view} go=${setView} lock=${lock} size=${prefs.text_size}>
     ${offline && html`<p class="off" role="status"><${Icon} n="wifi-off"/>${T('No internet. Print slips and press Next here. The TV on this computer goes on. Everything is saved when it comes back.')}</p>`}
     ${view === 'today' && (data ? html`<${Today} ...${{ calls: () => setView('calls'), data, me, live, print, setModal, offline, found, cam, press, off }}/>` : html`<${Loading} problem=${live.problem}/>`)}
@@ -144,7 +152,8 @@ export function Desk({ me, lock, reload }) {
     ${view === 'calls' && html`<${Calls}/>`}
     ${view === 'rep' && html`<header class="top"><h1>${T('Report')}</h1></header><${Report} names/>`}
     ${view === 'set' && html`<header class="top"><h1>${T('Settings')}</h1></header><div class="set"><${LangAndSize} prefs=${prefs} save=${savePrefs}/><section class="card"><h2>${T('Printer')}</h2><p class="mut">${T('Print one test slip and look at it.')}</p><button type="button" class="btn w" onClick=${() => setModal(['check'])}><${Icon} n="printer"/>${T('Print a test slip')}</button><${ChangePin}/><p class="mut sm" style="margin-top:22px">${T('Timings, fees and the slip are changed by the clinic owner.')}</p></section>${!TRY && html`<section class="card"><h2>${T('Staff phone')}</h2><p class="mut" style="margin-bottom:14px">${T('Scan a patient’s QR with the phone, and this laptop prints the slip. The phone also takes the photos.')}</p><button type="button" class="btn w" onClick=${() => setModal(['cam'])}><${Icon} n="smartphone"/>${cam?.used ? T('The phone is connected') : T('Connect a phone')}</button><p class="mut sm" style="margin-top:14px">${T('Keep this page open here. To print without the print window, ask for the one time Chrome setting.')}</p></section><section class="card"><${JoinTv}/></section><${PracticeCard}/>`}</div>`}
-    ${modal?.[0] === 'walkin' && html`<${WalkIn} data=${data} offline=${offline} walkOffline=${walkOffline} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
+    ${modal?.[0] === 'walkin' && html`<${WalkIn} start=${modal[1]} data=${data} offline=${offline} walkOffline=${walkOffline} close=${() => setModal(null)} done=${(v) => { setModal(null); live.load(); if (v) print(v, true); }}/>`}
+    ${modal?.[0] === 'old' && html`<${OldSlip} x=${modal[1]} data=${data} close=${() => setModal(null)} other=${(x) => setModal(['walkin', x])} done=${(v) => { setModal(null); live.load(); if (v) print(v); }}/>`}
     ${modal?.[0] === 'papers' && html`<${Papers} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'edit' && html`<${Edit} v=${modal[1]} close=${() => { setModal(null); live.load(); }}/>`}
     ${modal?.[0] === 'scan' && html`<${ScanBox} close=${() => setModal(null)} phone=${() => setModal(['cam'])} found=${(c) => { setModal(null); found.current?.(c); }}/>`}
@@ -166,6 +175,7 @@ function Today({ calls, data, me, live, print: send, setModal, offline, found, c
   const cash = done.filter((v) => v.paid_by === 'cash').reduce((a, v) => a + v.fee, 0), upi = done.filter((v) => v.paid_by === 'upi').reduce((a, v) => a + v.fee, 0);
   const print = (v, again) => { setSel(v.id); return send(v, again); };       // stay on this patient after printing
   const pick = (id) => { setSel(id); if (innerWidth < 981) setTimeout(() => document.querySelector('.det')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
+  const long = wait.filter((v) => v.senior && !isSoon(v) && !v.urgent && v.place > 0 && v.arrived_at && (new Date(data.now) - new Date(v.arrived_at)) / 60000 >= (data.senior?.wait ?? 30));
   const holes = V.filter((v) => v.state === 'done' && noPhoto(v)).length;
   const cur = all.find((v) => v.id === sel) || soon[0] || now[0] || wait[0] || done[0] || null;
 
@@ -180,13 +190,14 @@ function Today({ calls, data, me, live, print: send, setModal, offline, found, c
       else if (r.state === 'counter') setTab('now');
     } catch (e) {
       const p = e.kind === 'offline' && keep.get('pack'), id = p && Object.keys(p.slips).find((k) => all.find((v) => v.id === +k)?.code === code.split('/').at(-1).toUpperCase());
+      if (e.old) return setModal(['old', e.old]);
       if (id) { const v = all.find((x) => x.id === +id); pick(v.id); if (v.state === 'booked') print(v); else toast(T('{t} has already arrived', { t: v.token })); } else oops(e);
     }
   };
   useScanner((c) => found.current(c));
 
   const s = q.trim().toLowerCase(), digits = s.replace(/\D/g, '');
-  const list = s ? all.filter((v) => v.name.toLowerCase().includes(s) || v.token.toLowerCase() === s || v.token.replace(/\D/g, '') === s || (digits.length > 2 && v.phone.includes(digits))) : { wait, soon, now: [...now, ...done.slice().reverse()] }[tab];
+  const list = s ? all.filter((v) => v.name.toLowerCase().includes(s) || v.token.toLowerCase() === s || v.token.replace(/\D/g, '') === s || v.pno?.toLowerCase() === s || (digits.length > 2 && v.phone.includes(digits))) : { wait, soon, now: [...now, ...done.slice().reverse()] }[tab];
   const bars = {}; D.forEach((d) => Object.entries(d.came || {}).forEach(([k, x]) => { bars[k] ||= {}; Object.entries(x).forEach(([a, n]) => { bars[k][a] = (bars[k][a] || 0) + n; }); }));
   const BK = Object.keys(bars).sort(), sum = (x) => Object.values(x).reduce((a, b) => a + b, 0), top = Math.max(4, ...BK.map((k) => sum(bars[k]))), bk = BK.includes(bar) ? bar : BK.at(-1);
   const src = Object.keys(BY).map((k) => [k, V.filter((v) => v.source === k).length]).filter((x) => x[1]);
@@ -197,6 +208,8 @@ function Today({ calls, data, me, live, print: send, setModal, offline, found, c
     ${data.check.due && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="printer"/><span><b style="font-weight:600">${T('Print one test slip before patients come')}</b><span class="mut sm" style="display:block">${T('So nobody waits because of paper or a loose cable.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Print a test slip')}</button></div>`}
     ${data.check.ok === false && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px;background:var(--rdl)"><span class="row" style="color:var(--rd)"><${Icon} n="triangle-alert"/><b style="font-weight:600">${T('The test slip did not print right')}</b></span><button type="button" class="btn w" onClick=${() => setModal(['check'])}>${T('Try again')}</button></div>`}
     ${data.callers > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="phone"/><span><b style="font-weight:600">${data.callers === 1 ? T('1 caller needs you') : T('{n} callers need you', { n: data.callers })}</b><span class="mut sm" style="display:block">${T('A call back, or a name to look at.')}</span></span></span><button type="button" class="btn w" onClick=${calls}>${T('Open calls')}</button></div>`}
+    ${long.length > 0 && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px;background:#FFF6DC"><span class="row"><${Icon} n="clock"/><span><b style="font-weight:600">${long.length === 1 ? T('1 senior has waited more than {m} minutes', { m: data.senior.wait }) : T('{n} seniors have waited more than {m} minutes', { n: long.length, m: data.senior.wait })}</b><span class="mut sm" style="display:block">${long.slice(0, 3).map((v) => `${v.token} ${v.name}, ${v.age}`).join(' · ')}</span></span></span><button type="button" class="btn w" onClick=${() => { setDoc(0); setQ(''); setTab('wait'); pick(long[0].id); }}>${T('Show')}</button></div>`}
+    ${data.to_call > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="phone"/><span><b style="font-weight:600">${data.to_call === 1 ? T('1 patient to call about the next visit') : T('{n} patients to call about the next visit', { n: data.to_call })}</b><span class="mut sm" style="display:block">${T('They have no WhatsApp.')}</span></span></span><button type="button" class="btn w" onClick=${calls}>${T('Open calls')}</button></div>`}
     ${holes > 0 && !offline && html`<div class="card between" style="flex-wrap:wrap;padding:12px 16px"><span class="row"><${Icon} n="camera"/><span><b style="font-weight:600">${holes === 1 ? T('1 slip has no photo') : T('{n} slips have no photo', { n: holes })}</b><span class="mut sm" style="display:block">${T('Take it today. Then the doctor sees it next time.')}</span></span></span><button type="button" class="btn w" onClick=${() => setModal(['nophoto'])}>${T('Show them')}</button></div>`}</div>
     <header class="top"><h1>${T('Front desk')}</h1>
       ${data.doctors.length > 1 && html`<div class="seg dseg" role="group" aria-label=${T('Doctors')} style="background:#fff;border-radius:14px;padding:4px"><button type="button" style="min-height:44px" aria-pressed=${String(!doc)} onClick=${() => setDoc(0)}>${T('All doctors')}</button>${data.doctors.map((d) => html`<button type="button" key=${d.id} style="min-height:44px" aria-pressed=${String(doc === d.id)} onClick=${() => setDoc(d.id)}>${nameOf(d).replace(/^(Dr\.|டாக்டர்|డాక్టర్) (\S\.\s)?/, '$1 ')}</button>`)}</div>`}
@@ -229,7 +242,7 @@ function Today({ calls, data, me, live, print: send, setModal, offline, found, c
       </div>
 
       <section class="card quc" style="padding:16px 10px 10px;display:flex;flex-direction:column;min-height:420px"><div style="padding:0 6px 10px"><h2 style="margin-bottom:10px">${T('Today’s queue')}</h2><${Seg} small value=${s ? null : tab} pick=${(k) => { setQ(''); setTab(k); }} rows=${[['wait', `${T('Waiting')} ${wait.length}`], ['now', `${T('Now')} ${now.length}`], ['soon', `${T('To come')} ${soon.length}`]]}/></div>
-        <div style="flex:1 1 0;min-height:300px;overflow:auto" class="ql">${list.map((v) => { const b = dmap[v.doctor] && data.doctors.indexOf(dmap[v.doctor]) % 2; return html`<button type="button" class="qr" key=${v.id} aria-pressed=${String(cur?.id === v.id)} onClick=${() => pick(v.id)}><span class="tk" style=${`min-width:48px;font-size:15px;background:${b ? '#E1EAFB' : 'var(--mint)'};color:${b ? '#1F4E9F' : 'var(--gd)'}`}>${v.token}</span><span style="flex:1;min-width:0"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.name}</span><span class="mut sm" style="display:block">${v.misses && ['booked', 'waiting'].includes(v.state) ? T('Called, was not here') : v.state === 'booked' ? T('Come at {t}', { t: v.come_at }) : v.offline && v.state === 'waiting' ? T('Arrived without internet') : v.state === 'waiting' && v.urgent ? T('Urgent, goes first') : v.state === 'waiting' && v.lane === 'late' ? T('Came late, {t}', { t: v.arrived }) : [sexWord(v), T(BY[v.source])].filter(Boolean).join(', ')}</span></span><span class=${'chip ' + (v.urgent && v.state === 'waiting' ? 'r' : TAG[v.state][0])}>${T(v.urgent && v.state === 'waiting' ? 'Urgent' : TAG[v.state][1])}</span></button>`; })}
+        <div style="flex:1 1 0;min-height:300px;overflow:auto" class="ql">${list.map((v) => { const b = dmap[v.doctor] && data.doctors.indexOf(dmap[v.doctor]) % 2; return html`<button type="button" class="qr" key=${v.id} aria-pressed=${String(cur?.id === v.id)} onClick=${() => pick(v.id)}><span class="tk" style=${`min-width:48px;font-size:15px;background:${b ? '#E1EAFB' : 'var(--mint)'};color:${b ? '#1F4E9F' : 'var(--gd)'}`}>${v.token}</span><span style="flex:1;min-width:0"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${v.name}</span><span class="mut sm" style="display:block">${v.misses && ['booked', 'waiting'].includes(v.state) ? T('Called, was not here') : v.state === 'booked' ? T('Come at {t}', { t: v.come_at }) : v.offline && v.state === 'waiting' ? T('Arrived without internet') : v.state === 'waiting' && v.urgent ? T('Goes in next') : v.state === 'waiting' && isSoon(v) ? T('Goes in sooner') : v.state === 'waiting' && v.lane === 'late' ? T('Came late, {t}', { t: v.arrived }) : [sexWord(v), T(BY[v.source])].filter(Boolean).join(', ')}</span></span>${v.senior && !v.urgent && ['booked', 'waiting'].includes(v.state) ? html`<span class="chip" style="background:#FFF0C2;color:#6B4A00">${T('Senior')}</span>` : html`<span class=${'chip ' + ((v.urgent || isSoon(v)) && v.state === 'waiting' ? 'b' : TAG[v.state][0])}>${T(v.urgent && v.state === 'waiting' ? 'Next' : TAG[v.state][1])}</span>`}</button>`; })}
           ${!list.length && html`<p class="mut" style="padding:18px 9px">${s ? T('Nobody by that name today. Try the phone number.') : tab === 'soon' ? T('Everybody who booked is here.') : T('Nobody here now.')}</p>`}</div>
         ${data.wait_list.length > 0 && html`<p class="box sm" style="margin-top:8px">${T('{n} people are on the waiting list. They get a token by themselves when somebody cancels.', { n: data.wait_list.length })}</p>`}</section>
 
@@ -242,8 +255,9 @@ function Detail({ v, doc, data, act, print, setModal, offline, feed, cam, off })
   const [slip, setSlip] = useState(null);
   useEffect(() => { let on = true; const p = v.paper || keep.get('pack')?.slips?.[v.id]; if (p) setSlip(p); if (!offline && v.id > 0) get(`/api/visit/${v.id}/print`, { quiet: true }).then((d) => on && setSlip(d)).catch(() => {}); return () => { on = false; }; }, [v.id, v.name, v.age, v.sex]);
   const p = `/api/visit/${v.id}`, w = slip ? slip.mm[0] : 148;
+  const sooner = () => act(async () => { const on = !isSoon(v), r = await post(p + '/soon', { on }); toast(!on ? T('{t} is back in the normal queue', { t: v.token }) : r.before === 0 ? T('{t} goes in next', { t: v.token }) : T('{t} goes in after {n} more', { t: v.token, n: r.before }), { undo: on ? () => act(() => post(p + '/soon', { on: false })) : undefined }); });
   return html`<section class="card det" style="display:flex;flex-direction:column;gap:14px" aria-label=${v.name}>
-    <div class="row"><span class="av" style="width:46px;height:46px;font-size:16px">${ini(v.name)}</span><div style="flex:1;min-width:0"><h2 style="font-size:17px;overflow-wrap:anywhere">${v.name}</h2><p class="mut sm">${[sexWord(v), phoneShort(v.phone)].filter(Boolean).join(' · ')}</p></div><span class="tk" style=${`height:46px;min-width:46px;padding:0 8px;font-size:20px;${v.state === 'inside' ? 'background:#FFC61A' : ''}`}>${v.token}</span></div>
+    <div class="row"><span class="av" style="width:46px;height:46px;font-size:16px">${ini(v.name)}</span><div style="flex:1;min-width:0"><h2 style="font-size:17px;overflow-wrap:anywhere">${v.name}</h2><p class="mut sm">${[sexWord(v), v.area, v.phone ? phoneShort(v.phone) : v.offline ? '' : T('No phone')].filter(Boolean).join(' · ')}</p><p class="mut sm">${v.pno}${v.phone && v.no_wa ? `${v.pno ? ' · ' : ''}${T('No WhatsApp')}` : ''}${v.senior ? html` <span class="chip" style="background:#FFF0C2;color:#6B4A00;margin-left:4px">${T('Senior')}</span>` : ''}</p></div><span class="tk" style=${`height:46px;min-width:46px;padding:0 8px;font-size:20px;${v.state === 'inside' ? 'background:#FFC61A' : ''}`}>${v.token}</span></div>
     ${v.allergy && html`<p class="chip r" style="font-size:14px;padding:8px 12px;white-space:normal"><${Icon} n="triangle-alert" s="17"/>${T('Allergy: {a}', { a: v.allergy })}</p>`}
     ${v.misses > 0 && ['booked', 'waiting'].includes(v.state) && html`<p class="chip a" style="font-size:14px;padding:8px 12px;white-space:normal">${v.state === 'waiting' ? T('Was called and not here. Is called again after the others.') : T('Was called twice and not here. Print the slip when the patient comes.')}</p>`}
     ${v.state !== 'counter' && v.state !== 'done' && html`<div class="slipbox" aria-hidden="true">${slip && html`<div class=${feed ? 'feed' : ''} key=${feed}><${Paper} d=${slip} mm=${`${(w > 180 ? 250 : 236) / w}px`} ghost/></div>`}</div>`}
@@ -254,7 +268,8 @@ function Detail({ v, doc, data, act, print, setModal, offline, feed, cam, off })
     ${v.state === 'waiting' && html`<div class="stack"><div class="box"><b>${v.offline ? T('Arrived without internet') : v.place === 0 ? T('Goes in next') : v.place === 1 ? T('1 person before') : T('{n} people before', { n: v.place })}</b>${v.about && html`<p class="mut sm">${T('About {t}', { t: v.about })}</p>`}</div>
       <button type="button" class="btn w" onClick=${() => print(v, true)}><${Icon} n="printer"/>${T('Print again')}</button>
       ${!v.old_done && html`<button type="button" class="btn w" onClick=${() => setModal(['papers', v])} disabled=${offline}><${Icon} n="files"/>${T('Add old papers')}</button>`}
-      ${!v.offline && !off && html`<div class="row"><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/urgent', { on: !v.urgent }), v.urgent ? T('{t} is back in the normal queue', { t: v.token }) : T('{t} goes in first', { t: v.token }))}>${v.urgent ? T('Not urgent') : T('Urgent, first')}</button><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/arrive/undo'), T('{t} is marked as not here', { t: v.token }))}>${T('Not here')}</button></div>`}</div>`}
+      ${!v.offline && !off && !v.urgent && (isSoon(v) || v.place > (data.senior?.after ?? 2)) && html`<button type="button" class=${'btn' + (v.senior && !isSoon(v) ? '' : ' w')} onClick=${sooner}><${Icon} n=${isSoon(v) ? 'undo-2' : 'clock'}/>${isSoon(v) ? T('Back to the normal place') : T('Let this patient go sooner')}</button>${!isSoon(v) && html`<p class="mut sm" style="text-align:center;margin-top:-4px">${T('For old people, small babies, pregnant women, or anybody who cannot sit long.')}</p>`}`}
+      ${!v.offline && !off && html`<div class="row"><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/urgent', { on: !v.urgent }), v.urgent ? T('{t} is back in the normal queue', { t: v.token }) : T('{t} goes in first', { t: v.token }), v.urgent ? undefined : () => act(() => post(p + '/urgent', { on: false })))}>${v.urgent ? T('Back to the normal place') : T('Go next')}</button><button type="button" class="btn s" style="flex:1" onClick=${() => act(() => post(p + '/arrive/undo'), T('{t} is marked as not here', { t: v.token }))}>${T('Not here')}</button></div>`}</div>`}
     ${v.state === 'inside' && html`<div class="box"><b>${T('With the doctor')}</b><p class="mut sm">${T('{n} min inside. The slip comes to you next.', { n: v.inside_minutes })}</p></div>`}
     ${v.state === 'test' && html`<div class="stack"><div class="box"><b>${T('Sent for a test')}</b><p class="mut sm">${T('After the test the patient joins the queue again. No new token is needed.')}</p></div><button type="button" class="btn" onClick=${() => act(() => post(p + '/back'), T('{t} is back in the queue', { t: v.token }))}><${Icon} n="undo-2"/>${T('Back from the test')}</button></div>`}
     ${v.state === 'counter' && v.local && html`<div class="box"><b>${T('Seen by the doctor')}</b><p class="mut sm">${T('Fee, photo and next visit can be saved when the internet is back.')}</p></div>`}
@@ -296,57 +311,72 @@ function NoPhoto({ data, live, phone, close }) {
 
 /** After the doctor: photo of the slip, next visit, fee, tablets. */
 function Collect({ v, data, act, setModal, cam }) {
-  const days = data.visit.next_visit_days, [next, setNext] = useState(0), [date, setDate] = useState(''), [pay, setPay] = useState(v.fee_ask ? null : 'free'), [fee, setFee] = useState(String(v.fee_ask)), no = v.consent === 'no';
-  const word = (n) => (n % 7 === 0 && n < 28 ? T(n === 7 ? '1 week' : '{n} weeks', { n: n / 7 }) : T('{n} days', { n }));
+  const [next, setNext] = useState(null), [pay, setPay] = useState(v.fee_ask ? null : 'free'), [fee, setFee] = useState(String(v.fee_ask)), no = v.consent === 'no';
   useEffect(() => { if (cam?.on) post('/api/camera/target', { visit: v.id }).catch(() => {}); }, [cam?.on]);
   const finish = async (tablets) => {
     if (!no && !v.slips.length && !(await sure(T('No photo of the slip yet'), T('Without a photo the doctor cannot see this slip next time.'), T('Finish without a photo')))) return;
+    if (!next && !(await sure(T('No next visit?'), T('No date is chosen for {n}.', { n: v.name }), T('No next visit')))) return;
+    if (next?.day && next.ask && !(await sure(T('Next visit on {d}?', { d: next.said }), T('This was read from the photo. Please look at the slip once.'), T('Yes, it is right')))) return;
     const n = Number(fee) || 0;
     if (n && !pay) return toast(T('Choose cash or UPI'), { bad: true });
-    act(() => post(`/api/visit/${v.id}/finish`, { fee: n, paid_by: n ? pay : 'free', tablets, ...(date ? { next_visit: date } : next ? { next_days: next } : {}) }), T('{t} is finished', { t: v.token }), () => post(`/api/visit/${v.id}/finish/undo`).then(() => act(async () => {}), oops));
+    act(() => post(`/api/visit/${v.id}/finish`, { fee: n, paid_by: n ? pay : 'free', tablets, ...(next?.day ? { next_visit: next.day } : {}) }), T('{t} is finished', { t: v.token }), () => post(`/api/visit/${v.id}/finish/undo`).then(() => act(async () => {}), oops));
   };
   const steps = v.slips.length > 0;
   return html`<div class="stack" style="gap:14px">
     ${!no && html`<div>${steps ? html`<button type="button" onClick=${() => setModal(['photo', v])} style="border:0;padding:0;background:#E9EFEC;border-radius:12px;display:block;width:100%;height:210px;overflow:hidden" aria-label=${T('Open today’s slip')}><img src=${`/api/slip/${v.slips.at(-1)}.jpg`} alt="" style="display:block;width:78%;margin:12px auto 0;box-shadow:0 10px 22px -10px rgba(19,50,40,.5)"/></button>` : html`<div class="box"><b>${T('Take a photo of the slip')}</b><p class="mut sm">${T('Then the doctor can see it next time, even if the paper is lost.')}</p></div>`}
       <div style="margin-top:10px"><${PhotoButton} quiet=${steps} v=${v} act=${act} word=${steps ? T('One more photo') : T('Photo of the slip')}/></div>
       <button type="button" class="lk" style="width:100%" onClick=${() => setModal(['cam'])}>${cam?.used ? T('The phone is connected') : T('Use my phone as the camera')}</button></div>`}
-    <div><p class="mut sm" style="margin-bottom:6px">${T('Next visit')}</p><${Seg} small value=${date ? null : next} pick=${(n) => { setNext(n); setDate(''); }} rows=${[...days.map((n) => [n, word(n)]), [0, T('No need')]]}/><label class="row sm" style="margin-top:8px"><span class="mut">${T('or a date')}</span><input class="in" type="date" min=${localNow().slice(0, 10)} style="flex:1;min-height:44px" value=${date} onInput=${(e) => setDate(e.target.value)}/></label></div>
+    <${NextVisit} v=${v} boxes=${data.visit.boxes} set=${setNext}/>
     <div class="between"><label class="row"><span class="sr mut sm">${T('Fee')} ₹</span><input class="in" inputmode="numeric" style="width:92px;font-size:20px;font-weight:600" value=${fee} onInput=${(e) => { setFee(e.target.value.replace(/\D/g, '').slice(0, 6)); }}/></label>${Number(fee) > 0 ? html`<${Seg} value=${pay} pick=${setPay} rows=${[['upi', 'UPI'], ['cash', T('Cash')]]}/>` : html`<span class="chip g">${T('Free')}</span>`}</div>
     <button type="button" class="btn" onClick=${() => finish('given')}><${Icon} n="check"/>${T('Tablets given, finish')}</button>
     <div class="row"><button type="button" class="btn s sm" style="flex:1" onClick=${() => finish('none')}>${T('No tablets needed')}</button><button type="button" class="btn s sm" style="flex:1" onClick=${() => finish('left')}>${T('Left without tablets')}</button></div></div>`;
 }
 
-function PatientFields({ f, set }) {
+function PatientFields({ f, set, fresh }) {
   const on = (k) => (e) => set({ ...f, [k]: e.target.value });
-  return html`<div class="fgrid"><${Field} label=${T('Name')}><input class="in" value=${f.name} onInput=${on('name')} required maxlength="80" autocomplete="off"/><//><${Field} label=${T('Phone')}><input class="in" type="tel" value=${f.phone} onInput=${on('phone')} autocomplete="off"/><//><${Field} label=${T('Age')}><input class="in" inputmode="numeric" value=${f.age} onInput=${(e) => set({ ...f, age: e.target.value.replace(/\D/g, '').slice(0, 3) })}/><//></div>
+  return html`<div class="fgrid"><${Field} label=${fresh ? T('Name, or the P-number') : T('Name')}><input class="in" value=${f.name} onInput=${on('name')} required maxlength="80" autocomplete="off"/><//><${Field} label=${T('Age')}><input class="in" inputmode="numeric" value=${f.age} onInput=${(e) => set({ ...f, age: e.target.value.replace(/\D/g, '').slice(0, 3) })}/><//><${Field} label=${T('Area or father’s name')}><input class="in" value=${f.area} onInput=${on('area')} maxlength="80" autocomplete="off"/><//></div>
+    <div class="fgrid" style="align-items:end"><div><p class="mut sm" style="margin-bottom:5px">${T('Phone')}</p><${Seg} small value=${f.way} pick=${(v) => set({ ...f, way: v })} rows=${[['wa', 'WhatsApp'], ['calls', T('Only calls')], ['none', T('No phone')]]}/></div>${f.way !== 'none' && html`<${Field} label=${T('Own number, or a son’s or daughter’s')}><input class="in" type="tel" value=${f.phone} onInput=${on('phone')} autocomplete="off"/><//>`}</div>
     <div class="fgrid"><div><p class="mut sm" style="margin-bottom:5px">${T('Sex')}</p><${Seg} small value=${f.sex} pick=${(v) => set({ ...f, sex: v })} rows=${[['M', T('Male')], ['F', T('Female')], ['O', T('Other')]]}/></div>${langRows().length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Patient’s language')}</p><${Seg} small value=${f.lang} pick=${(v) => set({ ...f, lang: v })} rows=${langRows()}/></div>`}</div>`;
 }
 
-function WalkIn({ data, close, done, offline, walkOffline }) {
-  const open = data.doctors.filter((d) => d.session && !d.leave);
-  const [f, set] = useState({ name: '', phone: '', age: '', sex: '', lang: 'en' }), [doc, setDoc] = useState(open.length === 1 ? open[0].id : 0), [hits, setHits] = useState([]), [here, setHere] = useState(true), [busy, setBusy] = useState(false);
+function WalkIn({ data, close, done, offline, walkOffline, start }) {
+  const open = data.doctors.filter((d) => d.session && !d.leave), blank = { name: '', phone: '', way: 'wa', age: '', sex: '', lang: 'en', area: '' };
+  const from = (h) => ({ name: h.name, phone: h.phone || '', way: h.phone ? (h.no_wa ? 'calls' : 'wa') : 'none', age: h.age ?? '', sex: h.sex || '', lang: 'en', area: h.area || '' });
+  const [f, set] = useState(start ? from(start) : blank), [mine, setMine] = useState(start || null), [doc, setDoc] = useState(open.length === 1 ? open[0].id : 0), [hits, setHits] = useState([]), [here, setHere] = useState(true), [busy, setBusy] = useState(false);
   const d = open.find((x) => x.id === doc), [ses, setSes] = useState(null), sid = ses && d?.sessions.some((x) => x.id === ses) ? ses : d?.session?.id;
-  const q = f.phone.replace(/\D/g, '').length >= 5 ? f.phone : f.name.length >= 3 ? f.name : '';
-  useEffect(() => { if (!q || offline) return setHits([]); const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then((r) => setHits(r.rows.slice(0, 4))).catch(() => {}), 250); return () => clearTimeout(t); }, [q]);
+  const q = mine ? '' : f.phone.replace(/\D/g, '').length >= 5 ? f.phone : f.name.trim().length >= 3 ? f.name.trim() : '';
+  useEffect(() => { if (!q || offline) return setHits([]); let on = true; const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then((r) => on && setHits(r.rows.slice(0, 5))).catch(() => {}), 250); return () => { on = false; clearTimeout(t); }; }, [q]);
   const save = async (e) => {
     e.preventDefault(); if (!doc) return toast(T('Choose the doctor'), { bad: true }); setBusy(true);
-    if (offline) { if (!(await walkOffline(f, doc))) setBusy(false); return; }
-    try { const r = await post('/api/walkin', { ...f, age: f.age === '' ? null : +f.age, doctor: doc, session: sid, here }); const row = await get('/api/desk'); const v = row.visits.find((x) => x.id === r.id); toast(r.new ? T('Token {t} for {n}', { t: v.token, n: v.name }) : T('{n} already has token {t}', { t: v.token, n: v.name })); done(here ? v : null); } catch (x) { oops(x); setBusy(false); }
+    const phone = f.way === 'none' ? '' : f.phone;
+    if (offline) { if (!(await walkOffline({ ...f, phone }, doc))) setBusy(false); return; }
+    try { const r = await post('/api/walkin', { name: f.name, phone, no_wa: f.way === 'calls', area: f.area, sex: f.sex, lang: f.lang, age: f.age === '' ? null : +f.age, patient: mine?.id ?? null, doctor: doc, session: sid, here }); const row = await get('/api/desk'); const v = row.visits.find((x) => x.id === r.id); toast(r.new ? T('Token {t} for {n}', { t: v.token, n: v.name }) : T('{n} already has token {t}', { t: v.token, n: v.name })); done(here ? v : null); } catch (x) { oops(x); setBusy(false); }
   };
   return html`<${Modal} title=${T('Walk in')} close=${close} wide><form class="stack" style="gap:16px" onSubmit=${save}>
     ${!open.length && html`<p class="off">${T('No doctor has a session today.')}</p>`}
-    <${PatientFields} f=${f} set=${set}/>
-    ${hits.length > 0 && html`<div><p class="mut sm" style="margin-bottom:6px">${T('Came before?')}</p><div style="display:flex;flex-wrap:wrap;gap:8px">${hits.map((h) => html`<button type="button" class="btn s" key=${h.id} style="font-weight:500!important" onClick=${() => { set({ ...f, name: h.name, phone: h.phone, age: h.age ?? '', sex: h.sex }); setHits([]); }}>${h.name}, ${h.age ?? '–'}<span class="mut">${phoneShort(h.phone)}</span></button>`)}</div></div>`}
+    ${mine && html`<div class="box between" style="background:var(--mint)"><span><b style="font-weight:600">${mine.name}</b><span class="mut sm" style="display:block">${[who(mine), mine.last && T('last visit {d}', { d: mine.last })].filter(Boolean).join(' · ')}</span></span><button type="button" class="lk" onClick=${() => { setMine(null); set(blank); }}>${T('Somebody else')}</button></div>`}
+    <${PatientFields} f=${f} set=${set} fresh=${!mine}/>
+    ${hits.length > 0 && html`<div><p style="font-weight:600;margin-bottom:6px">${T('Came before? Tap the right person.')}</p>${hits.map((h) => html`<button type="button" class="qr" key=${h.id} style="min-height:58px;border:1px solid var(--line);margin-bottom:6px" onClick=${() => { set(from(h)); setMine(h); setHits([]); }}><span class="av">${ini(h.name)}</span><span style="flex:1;min-width:0"><b style="display:block;font-weight:600">${h.name}</b><span class="mut sm">${who(h)}</span></span><span class="mut sm" style="text-align:right">${h.phone ? phoneShort(h.phone) : T('No phone')}<span style="display:block">${h.last ? [h.last, h.doctor].filter(Boolean).join(', ') : T('Not yet')}</span></span></button>`)}<p class="mut sm">${T('Nobody of these? Go on, and this is a new patient.')}</p></div>`}
     ${open.length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Doctor')}</p><${Seg} value=${doc} pick=${setDoc} rows=${open.map((x) => [x.id, nameOf(x)])}/></div>`}
     ${d && d.sessions.length > 1 && html`<div><p class="mut sm" style="margin-bottom:5px">${T('Session')}</p><${Seg} value=${sid} pick=${setSes} rows=${d.sessions.map((x) => [x.id, x.name])}/></div>`}
     ${offline && html`<p class="off sm" style="font-weight:500">${T('No internet: this patient gets a spare token with a high number. It joins the queue by itself later.')}</p>`}
     <label style="display:flex;align-items:center;gap:11px;min-height:44px"><input type="checkbox" disabled=${offline} checked=${here} onChange=${(e) => setHere(e.target.checked)} style="width:21px;height:21px;accent-color:var(--g)"/><span>${T('The patient is here now, print the slip')}</span></label>
-    <button class="btn" disabled=${busy || !open.length}>${here ? T('Give token and print') : T('Give token')}</button></form><//>`;
+    <button class="btn" disabled=${busy || !open.length}>${hits.length ? T('New patient, give token') : here ? T('Give token and print') : T('Give token')}</button></form><//>`;
+}
+
+/** An old slip was scanned, and there is no token for today. One press, nothing to type. */
+function OldSlip({ x, data, close, done, other }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => { setBusy(true); try { const r = await post('/api/walkin', { name: x.name, patient: x.patient, doctor: x.doctor, session: x.session, here: false }), row = await get('/api/desk'), v = row.visits.find((y) => y.id === r.id); toast(T('Token {t} for {n}', { t: v.token, n: v.name })); done(v); } catch (e) { oops(e); setBusy(false); } };
+  const others = data?.doctors.filter((d) => d.session && !d.leave && d.id !== x.doctor).length > 0;
+  return html`<${Modal} title=${T('Came before')} close=${close}><div style="text-align:center;padding:4px 0 18px"><span class="av" style="width:64px;height:64px;font-size:22px;margin:0 auto 12px">${ini(x.name)}</span><b style="display:block;font-size:26px;line-height:1.2;font-weight:700;overflow-wrap:anywhere">${x.name}</b><p style="font-size:17px;margin-top:4px">${who(x)}</p><p class="mut" style="margin-top:4px">${T('This slip is from {d}, {n}', { d: x.day, n: x.doctor_name })}</p></div>
+    ${x.session ? html`<button type="button" autofocus class="btn" style="width:100%;min-height:60px;font-size:18px" disabled=${busy} onClick=${go}><${Icon} n="printer"/>${T('Give token and print')}</button>` : html`<p class="off">${T('{d} has no session now.', { d: x.doctor_name })}</p>`}
+    ${others && html`<button type="button" class="btn w" style="width:100%;margin-top:10px" onClick=${() => other({ ...x, id: x.patient, last: x.day })}>${T('Token for another doctor')}</button>`}<//>`;
 }
 
 function Edit({ v, close }) {
-  const [f, set] = useState({ name: v.name, phone: v.phone, age: v.age ?? '', sex: v.sex, lang: v.lang, allergy: v.allergy });
-  const save = async (e) => { e.preventDefault(); try { await api('PATCH', `/api/visit/${v.id}/patient`, { ...f, age: f.age === '' ? null : +f.age }); toast(T('Saved')); close(); } catch (x) { oops(x); } };
+  const [f, set] = useState({ name: v.name, phone: v.phone, way: v.phone ? (v.no_wa ? 'calls' : 'wa') : 'none', age: v.age ?? '', sex: v.sex, lang: v.lang, area: v.area || '', allergy: v.allergy });
+  const save = async (e) => { e.preventDefault(); const { way, ...x } = f; try { await api('PATCH', `/api/visit/${v.id}/patient`, { ...x, phone: way === 'none' ? '' : f.phone, no_wa: way === 'calls', age: f.age === '' ? null : +f.age }); toast(T('Saved')); close(); } catch (y) { oops(y); } };
   return html`<${Modal} title=${T('Change details')} close=${close} wide><form class="stack" style="gap:16px" onSubmit=${save}><${PatientFields} f=${f} set=${set}/><${Field} label=${T('Allergies, in the patient’s words')}><input class="in" value=${f.allergy} maxlength="200" onInput=${(e) => set({ ...f, allergy: e.target.value })}/><//><button class="btn">${T('Save')}</button></form><//>`;
 }
 
@@ -379,7 +409,7 @@ function PrintCheck({ close }) {
 function Patients() {
   const [q, setQ] = useState(''), [r, setR] = useState(null);
   useEffect(() => { const t = setTimeout(() => get('/api/patients?q=' + encodeURIComponent(q)).then(setR).catch(oops), q ? 250 : 0); return () => clearTimeout(t); }, [q]);
-  return html`<header class="top"><h1>${T('Patients')}</h1><label class="srch"><${Icon} n="search"/><input type="search" value=${q} onInput=${(e) => setQ(e.target.value)} placeholder=${T('Name or phone')} aria-label=${T('Name or phone')}/></label></header>
+  return html`<header class="top"><h1>${T('Patients')}</h1><label class="srch"><${Icon} n="search"/><input type="search" value=${q} onInput=${(e) => setQ(e.target.value)} placeholder=${T('Name, phone or P-number')} aria-label=${T('Name, phone or P-number')}/></label></header>
     <section class="card" style="padding:20px 22px;overflow-x:auto"><div class="hd"><h2>${T('All patients')}</h2><span class="chip">${r ? r.total.toLocaleString('en-IN') : ''}</span></div>
-    ${r && (r.rows.length ? html`<table class="tb" style="min-width:300px"><thead><tr><th>${T('Name')}</th><th>${T('Phone')}</th><th class="hidem">${T('Visits')}</th><th class="hidem">${T('Last visit')}</th><th class="hidem">${T('Old papers')}</th></tr></thead><tbody>${r.rows.map((p) => html`<tr key=${p.id}><td><span class="row"><span class="av">${ini(p.name)}</span><span><span style="display:block;font-weight:600">${p.name}</span><span class="mut sm">${sexWord(p)}</span></span></span></td><td>${phoneShort(p.phone) || '–'}</td><td class="hidem">${p.visits}</td><td class="hidem">${p.last || T('Not yet')}</td><td class="hidem"><span class=${'chip ' + (p.old_done ? 'g' : '')}>${p.old_done ? T('Scanned') : T('Not scanned')}</span></td></tr>`)}</tbody></table>` : html`<p class="mut">${T('Nobody by that name.')}</p>`)}</section>`;
+    ${r && (r.rows.length ? html`<table class="tb" style="min-width:300px"><thead><tr><th>${T('Name')}</th><th>${T('Phone')}</th><th class="hidem">${T('Visits')}</th><th class="hidem">${T('Last visit')}</th><th class="hidem">${T('Old papers')}</th></tr></thead><tbody>${r.rows.map((p) => html`<tr key=${p.id}><td><span class="row"><span class="av">${ini(p.name)}</span><span><span style="display:block;font-weight:600">${p.name}</span><span class="mut sm">${[sexWord(p), p.area, p.pno].filter(Boolean).join(' · ')}</span></span></span></td><td>${p.phone ? phoneShort(p.phone) : T('No phone')}${p.phone && p.no_wa ? html`<span class="mut sm" style="display:block">${T('No WhatsApp')}</span>` : ''}</td><td class="hidem">${p.visits}</td><td class="hidem">${p.last || T('Not yet')}</td><td class="hidem"><span class=${'chip ' + (p.old_done ? 'g' : '')}>${p.old_done ? T('Scanned') : T('Not scanned')}</span></td></tr>`)}</tbody></table>` : html`<p class="mut">${T('Nobody by that name.')}</p>`)}</section>`;
 }

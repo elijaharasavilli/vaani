@@ -5,7 +5,7 @@ from pathlib import Path
 
 JS = Path(__file__).parent.parent / "app/static/js"
 WORDS = json.loads(re.search(r"= (\{.*\});", (JS / "words.js").read_text(encoding="utf-8"), re.S)[1])
-DAILY = ("app", "core", "desk", "doctor", "signin", "report", "scan", "cam", "rooms", "join", "practice", "calls")
+DAILY = ("app", "core", "desk", "doctor", "signin", "report", "scan", "cam", "rooms", "join", "practice", "calls", "next")
 CALL = re.compile(r"\bT\((?:'((?:[^'\\\n]|\\.)*)'|[^')\n]{0,60}\? ?'((?:[^'\\\n]|\\.)*)' : '((?:[^'\\\n]|\\.)*)')")
 
 

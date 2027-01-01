@@ -2,7 +2,7 @@
 add the photo of a slip, and scan the QR of a patient so that the laptop prints the slip."""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Annotated
 
 import segno
@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as Db
 
-from . import config, db, live, security, service
+from . import again, config, db, live, security, service
 from .api import Me, Who, add_photo, changed, lock_after, same_site, slip_data
-from .models import Camera, Clinic, Device, Person, PrintJob, Slip, Visit
+from .models import Camera, Clinic, Device, Patient, Person, PrintJob, Slip, Visit
 from .guard import slow_down
 from .service import Problem
 from .settings import StaffSettings
@@ -99,19 +99,44 @@ def cam_list(x_cam: Key = None):
                                                        Visit.state.in_(("counter", "done"))).order_by(Visit.out_at.desc()))
                 if v.patient.consent != "no" and (v.state == "counter" or v.id not in have)]
         rows.sort(key=lambda r: (not r["first"], r["photo"]))
-        return {"clinic": clinic.name, "print": service.conf(clinic).screen.phone_print, "lang": service.conf(clinic).lang(StaffSettings.model_validate(s.get_one(Person, c.person_id).settings or {}).lang), "rows": rows}
+        return {"clinic": clinic.name, "print": service.conf(clinic).screen.phone_print, "boxes": service.conf(clinic).visit.boxes, "lang": service.conf(clinic).lang(StaffSettings.model_validate(s.get_one(Person, c.person_id).settings or {}).lang), "rows": rows}
 
 
 @camera.post("/cam/photo")
-def cam_photo(request: Request, file: Annotated[UploadFile, File()], visit: Annotated[int, Form()], x_cam: Key = None):
+def cam_photo(request: Request, file: Annotated[UploadFile, File()], visit: Annotated[int, Form()], boxes: Annotated[str, Form(max_length=90000)] = "", x_cam: Key = None):
     slow_down(request, 120, 600, "cam")
     raw = file.file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1)
     with db.work() as s:
         c, clinic = paired(s, x_cam)
-        out = add_photo(s, clinic, service.visit_of(s, clinic, visit), raw, "slip", None, service.now_at(clinic))
+        v = service.visit_of(s, clinic, visit)
+        out = add_photo(s, clinic, v, raw, "slip", None, service.now_at(clinic))
+        again.keep_boxes(v, boxes)
+        if v.state == "counter" and v.read and v.read["kind"] == "tick":
+            out["next"] = again.suggest_for(s, clinic, v, v.read["days"], None)
         cid = clinic.id
     live.ring(cid)
     return out
+
+
+class CamNext(BaseModel):
+    visit: int
+    day: date
+
+
+@camera.post("/cam/next", dependencies=PHONE)
+def cam_next(body: CamNext, x_cam: Key = None):
+    """The staff looked at the slip and said yes. The laptop has this date ready when the visit is finished."""
+    with db.work() as s:
+        _, clinic = paired(s, x_cam)
+        v = service.visit_of(s, clinic, body.visit)
+        if v.state != "counter" or not v.read:
+            raise Problem("This visit is already finished", 409)
+        if body.day <= v.day:
+            raise Problem("The next visit must be after today")
+        v.read = v.read | {"ok": body.day.isoformat()}
+        cid = clinic.id
+    live.ring(cid)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- the phone scans, the laptop prints
@@ -163,6 +188,28 @@ def cam_scan(body: CamScan, request: Request, x_cam: Key = None):
 class CamPrint(BaseModel):
     visit: int
     again: bool = False
+
+
+@camera.post("/cam/give", dependencies=PHONE)
+def cam_give(body: CamScan, request: Request, x_cam: Key = None):
+    """An old slip was scanned, and the patient has no token today. The same doctor, a new token."""
+    slow_down(request, 200, 600, "camgive")
+    with db.work() as s:
+        c, clinic = paired(s, x_cam)
+        now = service.now_at(clinic)
+        try:
+            v = service.scanned(s, clinic, body.code, now)
+        except Problem as e:
+            old = e.more.get("old")
+            if not old:
+                raise
+            if not old["session"]:
+                raise Problem(f"{old['doctor_name']} is not here today", 409, "closed") from None
+            v, _ = service.book(s, clinic, old["doctor"], now.date(), old["session"], "walkin", patient=s.get_one(Patient, old["patient"]))
+        wake(s, c, clinic)
+        out, cid = {"token": service.token(s.get_one(Person, v.doctor_id), v.number)}, clinic.id
+    live.ring(cid)
+    return out
 
 
 @camera.post("/cam/print", dependencies=PHONE)

@@ -70,7 +70,7 @@ export async function api(method, url, body, { quiet = false } = {}) {
   if (r.ok) return data;
   if (r.status === 410 && data?.kind === 'practice') { endPractice(); throw new ApiError(T('The practice is over'), 410, 'practice'); }
   if (r.status === 401 && (data?.kind === 'locked' || data?.kind === 'signin')) onLocked(data.kind);
-  throw new ApiError(T(data?.error || 'Something went wrong. Please try again'), r.status, data?.kind);
+  throw Object.assign(new ApiError(T(data?.error || 'Something went wrong. Please try again'), r.status, data?.kind), { old: data?.old });
 }
 export const get = (u, o) => api('GET', u, undefined, o);
 export const post = (u, b = {}) => api('POST', u, b);

@@ -18,6 +18,8 @@ from .camera import camera
 from .owner import owner, phone_api
 from .practice import practice
 from .public import open_api
+from .merge import merge
+from .nexts import nexts
 from .records import records
 from .room import room
 from .service import Problem
@@ -38,13 +40,13 @@ async def life(_: FastAPI):
 
 
 app = FastAPI(title=brand.NAME, version=__version__, lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
-for part in (calls, door, api, room, tv, records, owner, phone_api, open_api, camera, practice, branch_pages, admin, hook):
+for part in (calls, door, api, room, tv, records, merge, nexts, owner, phone_api, open_api, camera, practice, branch_pages, admin, hook):
     app.include_router(part)
 
 
 @app.exception_handler(Problem)
 async def problem(_: Request, e: Problem):
-    return JSONResponse({"error": e.text, "kind": e.kind}, e.code)
+    return JSONResponse({"error": e.text, "kind": e.kind} | e.more, e.code)
 
 
 @app.exception_handler(RequestValidationError)

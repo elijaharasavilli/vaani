@@ -36,13 +36,27 @@ WORDS: dict[str, dict[str, str]] = {
         "ta": "{name}, இது உங்கள் {date} சீட்டின் போட்டோ. {clinic}",
         "te": "{name}, ఇది మీ {date} చీటీ ఫోటో. {clinic}"},
     "reminder": {
-        "en": "{name}, your next visit to {doctor} is on {date}. Reply BOOK for a token. {clinic}",
-        "ta": "{name}, {doctor} அவர்களிடம் உங்கள் அடுத்த வருகை {date}. டோக்கனுக்கு BOOK என்று பதில் அனுப்புங்கள். {clinic}",
-        "te": "{name}, {doctor} దగ్గర మీ తర్వాతి విజిట్ {date}. టోకెన్ కోసం BOOK అని రిప్లై ఇవ్వండి. {clinic}"},
+        "en": "{name}, your next visit to {doctor} is on {date}. {clinic}",
+        "ta": "{name}, {doctor} அவர்களிடம் உங்கள் அடுத்த வருகை {date}. {clinic}",
+        "te": "{name}, {doctor} దగ్గర మీ తర్వాతి విజిట్ {date}. {clinic}"},
+    "new_date": {
+        "en": "{name}, we did not see you for your next visit on {date}. Do you want a new date with {doctor}? {clinic}",
+        "ta": "{name}, {date} அன்று நீங்கள் வரவில்லை. {doctor} அவர்களிடம் புதிய தேதி வேண்டுமா? {clinic}",
+        "te": "{name}, {date} న మీరు రాలేదు. {doctor} దగ్గర కొత్త తేదీ కావాలా? {clinic}"},
     "missed": {
         "en": "{name}, we did not see you today. Reply BOOK for another token. {clinic}",
         "ta": "{name}, இன்று நீங்கள் வரவில்லை. வேறு டோக்கனுக்கு BOOK என்று பதில் அனுப்புங்கள். {clinic}",
         "te": "{name}, ఈరోజు మీరు రాలేదు. వేరే టోకెన్ కోసం BOOK అని రిప్లై ఇవ్వండి. {clinic}"},
+}
+
+# added below the message, because the answers 1, 2 and 3 must always mean the same
+CHOICES: dict[str, dict[str, str]] = {
+    "reminder": {"en": "Reply with a number:\n1. Book for me\n2. Another day\n3. Not coming",
+                 "ta": "எண்ணை அனுப்புங்கள்:\n1. எனக்கு டோக்கன் போடுங்கள்\n2. வேறு நாள்\n3. வரவில்லை",
+                 "te": "నంబర్ పంపండి:\n1. నాకు బుక్ చేయండి\n2. వేరే రోజు\n3. రావడం లేదు"},
+    "new_date": {"en": "Reply with a number:\n1. Give me a new date\n2. No, thank you",
+                 "ta": "எண்ணை அனுப்புங்கள்:\n1. புதிய தேதி வேண்டும்\n2. வேண்டாம், நன்றி",
+                 "te": "నంబర్ పంపండి:\n1. కొత్త తేదీ కావాలి\n2. వద్దు, ధన్యవాదాలు"},
 }
 
 

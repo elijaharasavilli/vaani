@@ -6,30 +6,28 @@ import logging
 from datetime import datetime, timedelta
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
-from . import backup, calls, clock, config, db, live, photos, records, reports, sample, service, whatsapp
-from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Person, PrintJob, Visit
+from . import again, backup, calls, clock, config, db, live, photos, records, reports, sample, service, whatsapp
+from .models import Camera, Clinic, Code, Device, Forget, Log, Message, Patient, Person, PrintJob, Visit
 from .settings import minutes, sessions_on
 
 log = logging.getLogger("app.jobs")
 
 
 def reminders(s, clinic: Clinic, now: datetime) -> int:
-    """From the clinic's reminder time on, everybody whose next visit is near gets one message."""
-    c = service.conf(clinic).visit
-    if now.strftime("%H:%M") < c.reminder_time:
-        return 0
-    n = 0
-    for v in s.scalars(select(Visit).where(Visit.clinic_id == clinic.id, Visit.state == "done", Visit.reminded.is_(False), Visit.next_visit.is_not(None),
-                                           Visit.next_visit >= now.date(), Visit.next_visit <= now.date() + timedelta(days=c.reminder_days))):
-        v.reminded = True
-        booked = s.scalar(select(Visit.id).where(Visit.patient_id == v.patient_id, Visit.doctor_id == v.doctor_id, Visit.day >= now.date(),
-                                                 Visit.state.in_(service.OPEN)))
-        if not booked:                  # somebody who already has a token needs no reminder
-            service.tell(s, clinic, v, "reminder", now, date=service.say_day(v.next_visit))
-            n += 1
-    return n
+    return again.reminders(s, clinic, now)
+
+
+def birthdays(s, clinic: Clinic, now: datetime) -> None:
+    """An age that was written a year ago is one year more today."""
+    today, rows = now.date(), (Patient.clinic_id == clinic.id, Patient.age.is_not(None))
+    s.execute(update(Patient).where(*rows, Patient.aged.is_(None)).values(aged=today))
+    for p in s.scalars(select(Patient).where(*rows, Patient.aged <= today - timedelta(days=365)).limit(500)):
+        years = (today - p.aged).days // 365
+        day = p.aged + timedelta(days=365 * years)
+        p.age = min(120, p.age + years)
+        p.aged = day
 
 
 def close_sessions(s, clinic: Clinic, now: datetime) -> int:
@@ -80,6 +78,7 @@ def once() -> int:
                 now = service.now_at(clinic)
                 closed = close_sessions(s, clinic, now)
                 n = closed + reminders(s, clinic, now) + daily_numbers(s, clinic, now)
+                birthdays(s, clinic, now)
                 calls.forget_old(s, clinic, now)
                 s.execute(delete(Camera).where(Camera.clinic_id == cid, Camera.ends < now))
                 s.execute(delete(PrintJob).where(PrintJob.clinic_id == cid, PrintJob.at < now - timedelta(days=1)))

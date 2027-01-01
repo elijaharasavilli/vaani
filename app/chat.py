@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session as Db
 
-from . import service
+from . import again, service
 from .models import Chat, Clinic, Message, Patient, Person, Slip, Visit
 from .service import Problem, conf, doc_conf, now_at, say_day, say_time, token
 from .settings import sessions_on
@@ -50,6 +50,11 @@ SAY: dict[str, dict[str, str]] = {
     "saved": {"en": "Saved in the file of {name}. The doctor will see it.", "ta": "{name} கோப்பில் சேர்க்கப்பட்டது. மருத்துவர் பார்ப்பார்.",
               "te": "{name} ఫైల్‌లో చేరింది. డాక్టర్ చూస్తారు."},
     "no_file": {"en": "Please book a token first, then send the photo.", "ta": "முதலில் டோக்கன் எடுத்து, பிறகு போட்டோ அனுப்புங்கள்.", "te": "ముందు టోకెన్ తీసుకుని, తర్వాత ఫోటో పంపండి."},
+    "next_who": {"en": "For whom?", "ta": "யாருக்கு?", "te": "ఎవరి కోసం?"},
+    "next_day": {"en": "Which day is good for you?", "ta": "எந்த நாள் உங்களுக்கு வசதி?", "te": "ఏ రోజు మీకు వీలు?"},
+    "next_no": {"en": "Thank you for telling us. To come later, reply BOOK.", "ta": "சொன்னதற்கு நன்றி. பிறகு வர BOOK என்று அனுப்புங்கள்.", "te": "చెప్పినందుకు ధన్యవాదాలు. తర్వాత రావాలంటే BOOK అని పంపండి."},
+    "next_call": {"en": "I could not book this by myself. The front desk will call you.", "ta": "என்னால் பதிவு செய்ய முடியவில்லை. வரவேற்பிலிருந்து உங்களை அழைப்பார்கள்.",
+                  "te": "నేను బుక్ చేయలేకపోయాను. ఫ్రంట్ డెస్క్ మీకు కాల్ చేస్తారు."},
     "help": {"en": "Reply BOOK for a token, STATUS for the queue, CANCEL to cancel. In an emergency go to a hospital at once.",
              "ta": "டோக்கனுக்கு BOOK, வரிசைக்கு STATUS, ரத்து செய்ய CANCEL. அவசரம் என்றால் உடனே மருத்துவமனைக்குச் செல்லுங்கள்.",
              "te": "టోకెన్ కోసం BOOK, క్యూ కోసం STATUS, రద్దుకు CANCEL. అత్యవసరమైతే వెంటనే ఆసుపత్రికి వెళ్లండి."},
@@ -161,7 +166,11 @@ class Talk:
         if self.now - c.at > timedelta(minutes=30 if via == "whatsapp" else 5):
             c.step, c.data = "", {}
         c.at, self.c = self.now, c
-        self.known = list(s.scalars(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == self.phone).order_by(Patient.id)))
+        rows = s.scalars(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == self.phone).order_by(Patient.id))
+        self.known = list({p.id: p for p in (s.get_one(Patient, x.joined_id) if x.joined_id else x for x in rows)}.values())
+        if via == "whatsapp":
+            for p in self.known:
+                p.no_wa = False         # they just wrote to us on WhatsApp
         if not c.lang and self.known:
             c.lang = self.known[-1].lang
         self.langs = conf(clinic).langs
@@ -231,6 +240,12 @@ class Talk:
                 self.c.lang = code
                 self.start()
             return self.replies
+        if self.via == "whatsapp" and text in ("1", "2", "3") and self.c.step in ("", "why"):
+            rows = again.asked(self.s, self.clinic, [p.id for p in self.known], self.now)
+            if rows:
+                self.clear()
+                self.answer(rows, text)
+                return self.replies
         first = self.via == "call" and not text
         if first and not self.c.lang and len(self.langs) > 1:
             self.raw(say("hello", "en", clinic=self.clinic.name))
@@ -251,6 +266,68 @@ class Talk:
         else:
             getattr(self, "on_" + self.c.step)(text, words)
         return self.replies
+
+    # ------------------------------------------------------------ the answer to "your next visit is on ..."
+    def answer(self, rows: list[Visit], text: str) -> None:
+        if len(rows) == 1:
+            self.answered(rows[0], text)
+            return
+        rows = rows[:6]                         # a family with one phone
+        self.step("next_who", rows=[v.id for v in rows], said=text)
+        self.menu("next_who", [f"{v.patient.name}, {say_day(v.next_visit)}" for v in rows])
+
+    def on_next_who(self, text: str, words: set) -> None:
+        d = self.c.data
+        i = self.pick(text, len(d["rows"]))
+        if i is None:
+            self.add("press")
+            return
+        self.clear()
+        self.answered(self.s.get_one(Visit, d["rows"][i]), d["said"])
+
+    def answered(self, v: Visit, text: str) -> None:
+        if text == ("2" if v.answer == "late" else "3") or (v.answer == "late" and text == "3"):
+            v.answer = "no"
+            self.add("next_no")
+        elif text == "1" and v.answer != "late":
+            self.next_token(v, None)
+        else:
+            self.next_days(v)
+
+    def next_days(self, v: Visit) -> None:
+        """The open days around the date the doctor wanted."""
+        d, today = self.s.get_one(Person, v.doctor_id), self.now.date()
+        days = [x for x in (today + timedelta(days=n) for n in range(1, 40)) if x != v.next_visit and again.open_on(self.s, self.clinic, d, x)]
+        days = sorted(sorted(days, key=lambda x: abs((x - v.next_visit).days))[:6])
+        if not days:
+            v.answer = "call"
+            self.add("next_call")
+            return
+        self.step("next_day", next=v.id, days=[x.isoformat() for x in days])
+        self.menu("next_day", [again.said(x) for x in days])
+
+    def on_next_day(self, text: str, words: set) -> None:
+        d = self.c.data
+        i = self.pick(text, len(d["days"]))
+        if i is None:
+            self.add("press")
+            return
+        self.clear()
+        self.next_token(self.s.get_one(Visit, d["next"]), date.fromisoformat(d["days"][i]))
+
+    def next_token(self, v: Visit, day: date | None) -> None:
+        try:
+            new, fresh = again.give(self.s, self.clinic, v, day, "whatsapp")
+        except Problem as e:
+            if e.kind == "full":                # that day is full: another one, chosen by the patient
+                self.raw(e.text)
+                self.next_days(v)
+                return
+            v.answer = "call"
+            self.add("next_call")
+            return
+        if not fresh:
+            self.add("same", token=token(self.s.get_one(Person, new.doctor_id), new.number), date=say_day(new.day), time=say_time(new.come_at))
 
     def which_lang(self) -> str:
         return " ".join(say("lang", x) for x in ("ta", "te", "en") if x in self.langs)

@@ -32,9 +32,9 @@ SPARE = 900                              # tokens above this were given without 
 class Problem(Exception):
     """Something the person can fix. The text is shown to them."""
 
-    def __init__(self, text: str, code: int = 400, kind: str = ""):
+    def __init__(self, text: str, code: int = 400, kind: str = "", more: dict | None = None):
         super().__init__(text)
-        self.text, self.code, self.kind = text, code, kind
+        self.text, self.code, self.kind, self.more = text, code, kind, more or {}
 
 
 # ---------------------------------------------------------------- small helpers
@@ -73,9 +73,22 @@ def scanned(s: Db, clinic: Clinic, text: str, now: datetime) -> Visit:
     if v.day != now.date():
         nxt = s.scalar(select(Visit).where(Visit.patient_id == v.patient_id, Visit.clinic_id == clinic.id, Visit.day == now.date(), Visit.state.in_(OPEN)))
         if nxt is None:
-            raise Problem(f"{v.patient.name} has no token today. This slip is from {say_day(v.day)}", 409, "old")
+            raise Problem(f"{v.patient.name} has no token today. This slip is from {say_day(v.day)}", 409, "old", {"old": old_slip(s, clinic, v, now)})
         return nxt
     return v
+
+
+def pno(p: Patient) -> str:
+    return f"P-{p.number}" if p.number else ""
+
+
+def old_slip(s: Db, clinic: Clinic, v: Visit, now: datetime) -> dict:
+    """Whose old slip this is, and whether the same doctor can take this patient today. So nobody types a name again."""
+    p, d = v.patient, s.get_one(Person, v.doctor_id)
+    x, _ = session_now(clinic, d, now)
+    here = bool(x) and d.active and not on_leave(s, d, now.date()) and now < datetime.combine(now.date(), datetime.strptime(x.end, "%H:%M").time())
+    return {"visit": v.id, "patient": p.id, "pno": pno(p), "name": p.name, "age": p.age, "area": p.area, "day": say_day(v.day), "doctor": d.id, "doctor_name": d.name,
+            "session": x.id if here else None}
 
 
 def token(doctor: Person, number: int) -> str:
@@ -164,9 +177,14 @@ HOW_WAS_IT = {"en": "How was your visit? Only the clinic owner reads it: {link}"
               "te": "మీ విజిట్ ఎలా ఉంది? క్లినిక్ ఓనర్ మాత్రమే చదువుతారు: {link}"}
 
 
+def reached(p: Patient) -> bool:
+    """A WhatsApp message can go to this patient."""
+    return bool(p.phone) and not p.no_wa and not landline(p.phone)
+
+
 def tell(s: Db, clinic: Clinic, v: Visit, kind: str, now: datetime, media: str = "", **values) -> None:
     p = v.patient
-    if not p.phone or landline(p.phone):
+    if not reached(p):
         return
     doctor = s.get_one(Person, v.doctor_id)
     lang = conf(clinic).lang(p.lang)
@@ -174,6 +192,8 @@ def tell(s: Db, clinic: Clinic, v: Visit, kind: str, now: datetime, media: str =
         kind, lang, conf(clinic).texts, clinic=(clinic.names or {}).get(lang) or clinic.name, name=p.name,
         doctor=(doctor.names or {}).get(lang) or doctor.name, token=token(doctor, v.number),
         **({"date": say_day(v.day), "time": say_time(v.come_at), "link": f"{config.PUBLIC_URL}/t/{v.code}"} | values))
+    if values.get("more"):                  # the choices stay, also when the clinic writes its own words
+        text += "\n" + values["more"]
     if kind == "slip" and conf(clinic).features.feedback:
         text += "\n" + HOW_WAS_IT[lang].replace("{link}", f"{config.PUBLIC_URL}/t/{v.code}")
     s.add(Message(clinic_id=clinic.id, patient_id=p.id, visit_id=v.id, phone=p.phone, kind=kind, text=text, media=media,
@@ -214,6 +234,7 @@ def find_patient(s: Db, clinic: Clinic, name: str, phone: str, age: int | None, 
     if phone:
         for p in s.scalars(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == phone)):
             if p.name.casefold() == name.casefold():
+                p = s.get_one(Patient, p.joined_id) if p.joined_id else p
                 p.age, p.sex = age if age is not None else p.age, sex or p.sex
                 return p
     p = Patient(clinic_id=clinic.id, name=name, phone=phone, age=age, sex=sex, lang=lang, created=now)
@@ -222,11 +243,14 @@ def find_patient(s: Db, clinic: Clinic, name: str, phone: str, age: int | None, 
     return p
 
 
-def search(s: Db, where, name: str = "", digits: str = "", most: int = 40) -> list[Patient]:
-    """Names and phones are locked in the database, so they are compared here."""
-    name, ids = name.casefold(), []
-    for pid, n, phone in s.execute(select(Patient.id, Patient.name, Patient.phone).where(where).order_by(Patient.id.desc())):
-        if not (name or digits) or (name and name in n.casefold()) or (digits and digits in phone):
+def search(s: Db, where, text: str = "", most: int = 40) -> list[Patient]:
+    """By name, phone or patient number (P-1042 or 1042). Names and phones are locked in the database, so they are compared here."""
+    name, ids = " ".join(text.split()).casefold()[:80], []
+    said = re.fullmatch(r"(p\s*-?\s*)?(\d{1,9})", name)
+    number, digits = int(said[2]) if said else None, "" if said and said[1] else clean_phone(name)
+    digits = digits if len(digits) >= 3 else ""
+    for pid, n, phone, no in s.execute(select(Patient.id, Patient.name, Patient.phone, Patient.number).where(where, Patient.joined_id.is_(None)).order_by(Patient.id.desc())):
+        if not name or (number is not None and no == number) or (digits and digits in phone) or name in n.casefold():
             ids.append(pid)
             if len(ids) == most:
                 break
@@ -235,8 +259,9 @@ def search(s: Db, where, name: str = "", digits: str = "", most: int = 40) -> li
 
 def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, source: str, *, name: str = "",
          phone: str = "", age: int | None = None, sex: str = "", lang: str = "ta", reason: str = "",
-         patient: Patient | None = None) -> tuple[Visit, bool]:
-    """Gives the next token. Returns (visit, new). The same patient asking twice gets the same token."""
+         patient: Patient | None = None, early: bool = False) -> tuple[Visit, bool]:
+    """Gives the next token. Returns (visit, new). The same patient asking twice gets the same token.
+    `early`: a next visit that the doctor asked for. It may be booked before the booking opens for everybody."""
     c, now = conf(clinic), now_at(clinic)
     doctor = doctor_of(s, clinic, doctor_id)
     x = next((y for y in sessions_on(day, c, doc_conf(doctor)) if y.id == session_id), None)
@@ -246,7 +271,7 @@ def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, sour
         raise Problem(f"{doctor.name} is on leave on {say_day(day)}", 409, "leave")
     staff = source == "walkin"
     b = c.booking
-    if not staff:
+    if not staff and not early:
         if not {"whatsapp": b.whatsapp, "call": b.calls, "online": b.online}.get(source, False):
             raise Problem("This way of booking is switched off", 409, "off")
         if b.paused:
@@ -260,7 +285,7 @@ def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, sour
     if p["ends"] <= now:
         raise Problem("This session is over", 409, "over")
     if not staff:
-        if now < p["opens"]:
+        if now < p["opens"] and not early:
             raise Problem(f"Booking opens on {say_day(p['opens'].date())} at {say_time(p['opens'])}", 409, "early")
         if now >= p["closes"]:
             raise Problem("Booking is closed for this session", 409, "over")
@@ -383,6 +408,30 @@ def arrive(s: Db, clinic: Clinic, v: Visit) -> None:
     v.lane = line.LATE if v.misses or v.number < passed(todays) else line.ONTIME
     v.due = calls(todays) + conf(clinic).queue.late_after if v.lane == line.LATE else 0
     v.state, v.arrived_at = "waiting", now
+    sooner_alone(clinic, v, todays)
+
+
+def is_senior(c: ClinicSettings, age: int | None) -> bool:
+    return age is not None and age >= c.queue.senior_age
+
+
+def soon_at(clinic: Clinic, v: Visit, todays: list[Visit]) -> int:
+    """After how many calls this person goes in: a few others first. With more people like this: a few others, then one, by turns."""
+    after = conf(clinic).queue.soon_after
+    return max([calls(todays) + after, *(x.soon_at + after + 1 for x in todays if x.state == "waiting" and x.soon_at is not None and not x.urgent and x is not v)])
+
+
+def sooner_alone(clinic: Clinic, v: Visit, todays: list[Visit]) -> None:
+    c = conf(clinic)
+    if c.queue.senior_auto and is_senior(c, v.patient.age):
+        v.soon_at = soon_at(clinic, v, todays)
+
+
+def sooner(s: Db, clinic: Clinic, v: Visit, on: bool) -> None:
+    """An old person, a small baby, a pregnant woman: somebody who cannot sit long. Pressed by the staff."""
+    if v.state != "waiting":
+        raise Problem("This patient is not waiting", 409)
+    v.soon_at = soon_at(clinic, v, visits(s, s.get_one(Person, v.doctor_id), v.day, v.session)) if on else None
 
 
 def passed(all_visits: list[Visit]) -> int:
@@ -405,7 +454,7 @@ def step_back(v: Visit) -> None:
 
 
 def spare_walkin(s: Db, clinic: Clinic, doctor: int, session: str, number: int, code: str, name: str, phone: str, age: int | None,
-                 sex: str, lang: str, at: datetime) -> tuple[Visit, bool]:
+                 sex: str, lang: str, at: datetime, area: str = "", no_wa: bool = False) -> tuple[Visit, bool]:
     """A walk in who got a spare token while there was no internet. Sent twice, it still counts once."""
     now = now_at(clinic)
     same = s.scalar(select(Visit).where(Visit.code == code))
@@ -428,8 +477,10 @@ def spare_walkin(s: Db, clinic: Clinic, doctor: int, session: str, number: int, 
     v = Visit(code=code, clinic_id=clinic.id, doctor_id=d.id, patient=find_patient(s, clinic, name, phone, age, sex, lang, now), day=now.date(),
               session=session, number=number, source="walkin", state="waiting", lane=line.ONTIME, urgent=False, reason="", marks=[], booked_at=at,
               come_at=at, arrived_at=at, told_come=True, paid_by="", tablets="", reminded=False)
+    v.patient.area, v.patient.no_wa = " ".join(area.split()) or v.patient.area, no_wa if phone else v.patient.no_wa
     s.add(v)
     s.flush()
+    sooner_alone(clinic, v, visits(s, d, now.date(), session))
     return v, True
 
 
@@ -469,7 +520,7 @@ def replay(s: Db, clinic: Clinic, doctor: Person, steps: list[tuple[int | None, 
 def undo_arrive(v: Visit) -> None:
     if v.state != "waiting" or v.called_at:
         raise Problem("The doctor has already seen this patient", 409)
-    v.state, v.arrived_at, v.lane, v.urgent, v.due = "booked", None, line.ONTIME, False, 0
+    v.state, v.arrived_at, v.lane, v.urgent, v.due, v.soon_at = "booked", None, line.ONTIME, False, 0, None
 
 
 def fee_for(s: Db, v: Visit) -> int:
@@ -488,7 +539,7 @@ def finish(s: Db, clinic: Clinic, v: Visit, fee: int, paid_by: str, next_visit: 
     if next_visit and next_visit <= v.day:
         raise Problem("The next visit must be after today")
     v.fee, v.paid_by, v.next_visit, v.tablets = fee, paid_by if fee else "free", next_visit, tablets
-    v.state, v.done_at, v.reminded = "done", now, False
+    v.state, v.done_at, v.reminded, v.answer, v.read = "done", now, False, "", None
     photo = s.scalar(select(Slip).where(Slip.visit_id == v.id, Slip.kind == "slip").order_by(Slip.id.desc()))
     if photo and conf(clinic).visit.patient_gets_slip:
         tell(s, clinic, v, "slip", now, media=photo.file)
@@ -498,6 +549,7 @@ def undo_finish(s: Db, v: Visit) -> None:
     if v.state != "done":
         raise Problem("This patient is not finished", 409)
     v.state, v.done_at, v.fee, v.paid_by, v.next_visit, v.tablets = "counter", None, None, "", None, ""
+    v.answer = ""
     for m in s.scalars(select(Message).where(Message.visit_id == v.id, Message.kind == "slip", Message.state != "sent")):
         s.delete(m)
 
@@ -508,7 +560,8 @@ def the_line(s: Db, clinic: Clinic, doctor: Person, all_visits: list[Visit]) -> 
     seen = [v for v in all_visits if v.called_at and not v.urgent and v.state != "waiting"]
     last = max(seen, key=lambda v: v.called_at).lane if seen else line.ONTIME
     wait, total = {v.id: v for v in all_visits if v.state == "waiting"}, calls(all_visits)
-    ids = line.order([line.Waiting(v.id, v.number, v.arrived_at.timestamp(), v.lane, v.urgent, max(0, v.due - total)) for v in wait.values()],
+    ids = line.order([line.Waiting(v.id, v.number, v.arrived_at.timestamp(), v.lane, v.urgent, max(0, v.due - total),
+                                    None if v.soon_at is None else max(0, v.soon_at - total)) for v in wait.values()],
                      last, conf(clinic).queue.late_rule)
     return [wait[w.id] for w in ids]
 
@@ -607,7 +660,7 @@ def call_again(s: Db, clinic: Clinic, doctor: Person) -> Visit:
 def put_off(clinic: Clinic, v: Visit, todays: list[Visit], now: datetime) -> None:
     """Called, but not there. The first time the patient is called again after the others, the second time the counter waits."""
     step_back(v)
-    v.misses, v.lane, v.urgent = v.misses + 1, line.LATE, False
+    v.misses, v.lane, v.urgent, v.soon_at = v.misses + 1, line.LATE, False, None
     if v.misses > 1:
         v.state, v.arrived_at = "booked", None
     else:
@@ -690,6 +743,7 @@ def back_from_test(clinic: Clinic, v: Visit) -> None:
     if v.state != "test":
         raise Problem("This patient was not sent for a test", 409)
     v.state, v.arrived_at, v.lane, v.due = "waiting", now_at(clinic), line.LATE, 0     # was here all the time, so goes next
+    v.soon_at = None
 
 
 def running_late(s: Db, clinic: Clinic, doctor: Person, mins: int) -> int:

@@ -181,6 +181,14 @@ def choose(s: Db, main: Clinic, phone: str, text: str, now: datetime) -> tuple[C
         c = Chat(clinic_id=main.id, phone=phone, via="branch", lang="", step="", data={}, at=now)
         s.add(c)
     by_id, kept = {x.id: x for x in rows}, c.data or {}
+    if said in ("1", "2", "3") and not (c.step == "ask" and now - c.at < ASKING):       # the answer to "your next visit is on ..."
+        from . import again
+        talk = s.get(Chat, (kept.get("clinic") or 0, phone, "whatsapp"))
+        busy = talk is not None and talk.step not in ("", "why") and now - talk.at < timedelta(minutes=30)
+        hit = None if busy else again.by_phone(s, list(by_id), phone, now)
+        if hit:
+            c.step, c.data, c.at = "", {"clinic": hit}, now
+            return by_id[hit], text, ""
     if said.casefold() in CHANGE:
         c.step, kept = "", {}
     elif c.step == "ask" and now - c.at < ASKING:

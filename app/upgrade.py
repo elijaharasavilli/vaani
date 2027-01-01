@@ -8,11 +8,11 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import Engine, inspect, text
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.schema import CreateColumn
 
 from . import config, vault
-from .models import Base, Locked, LockedJson
+from .models import Base, Clinic, Locked, LockedJson, Patient
 
 log = logging.getLogger("app.upgrade")
 
@@ -47,7 +47,23 @@ def lock_words(con) -> None:
                             {f"new_{c}": v for c, v in new.items()} | {f"key_{k}": row[k] for k in keys})
 
 
-STEPS = {2: lock_old_files, 3: lock_words}             # the number is the version of the data after the step
+def patient_numbers(con) -> None:
+    """1.7: every patient gets a number, and the reminder goes three days before the next visit."""
+    c, p = Clinic.__table__, Patient.__table__
+    for cid, settings in con.execute(select(c.c.id, c.c.settings)).all():
+        last = 1000
+        for pid, consent in con.execute(select(p.c.id, p.c.consent).where(p.c.clinic_id == cid).order_by(p.c.id)).all():
+            if consent != "del":
+                last += 1
+                con.execute(p.update().where(p.c.id == pid).values(number=last))
+        visit = (settings or {}).get("visit") or {}
+        if visit.get("reminder_days") == 2 and "boxes" not in visit:        # was only our own start value
+            settings = settings | {"visit": visit | {"reminder_days": 3}}
+        con.execute(c.update().where(c.c.id == cid).values(patients=last, settings=settings))
+    con.execute(text("CREATE INDEX IF NOT EXISTS patients_number ON patients (clinic_id, number)"))
+
+
+STEPS = {2: lock_old_files, 3: lock_words, 4: patient_numbers}             # the number is the version of the data after the step
 LATEST = max(STEPS)
 
 

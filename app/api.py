@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as Db
 
-from . import branches, config, db, guard, live, photos, saying, security, service
+from . import again, branches, config, db, guard, live, photos, saying, security, service
 from .models import Clinic, Device, Log, Patient, Person, Slip, Visit, Waiting
 from .service import Problem
 from .settings import (
@@ -293,7 +293,7 @@ def pin_change(body: NewPin, w: Me):
 def visit_row(w: Who, v: Visit, doctor: Person) -> dict:
     p = v.patient
     return {"id": v.id, "token": service.token(doctor, v.number), "doctor": doctor.id, "state": v.state, "lane": v.lane,
-            "urgent": v.urgent, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "lang": p.lang, "allergy": p.allergy,
+            "urgent": v.urgent, "soon_at": v.soon_at, "senior": service.is_senior(service.conf(w.clinic), p.age), "pno": service.pno(p), "area": p.area, "no_wa": p.no_wa, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "lang": p.lang, "allergy": p.allergy,
             "source": v.source, "come_at": service.say_time(v.come_at), "come": v.come_at.isoformat(), "fee": v.fee, "paid_by": v.paid_by,
             "next_visit": v.next_visit.isoformat() if v.next_visit else None, "tablets": v.tablets, "code": v.code,
             "number": v.number, "calls": v.calls, "due": v.due, "misses": v.misses, "say": saying.in_english(p.name),
@@ -307,8 +307,10 @@ def desk(w: Me):
     c, day = service.conf(w.clinic), w.now.date()
     out = {"now": w.now.isoformat(), "day": service.say_day(day), "features": c.features.model_dump(),
            "visit": c.visit.model_dump(), "late_rule": c.queue.late_rule, "late_after": c.queue.late_after,
+           "senior": {"age": c.queue.senior_age, "after": c.queue.soon_after, "auto": c.queue.senior_auto, "wait": c.queue.senior_wait},
            "late_choices": c.queue.late_choices, "tv": c.tv.model_dump(), "doctors": [], "visits": [],
-           "check": print_check(w, c), "jobs": print_jobs(w), "wait_list": waiting_rows(w, day), "paused": c.booking.paused, "callers": callers(w) if c.booking.calls else 0}
+           "check": print_check(w, c), "jobs": print_jobs(w), "wait_list": waiting_rows(w, day), "paused": c.booking.paused, "callers": callers(w) if c.booking.calls else 0,
+           "to_call": len(again.to_call(w.s, w.clinic, w.now))}
     pictures: dict[int, list[int]] = {}
     for vid, sid in w.s.execute(select(Slip.visit_id, Slip.id).where(Slip.clinic_id == w.clinic.id, Slip.day == day, Slip.kind == "slip").order_by(Slip.id)):
         pictures.setdefault(vid, []).append(sid)
@@ -331,6 +333,7 @@ def desk(w: Me):
                 if v.state == "counter":
                     row["fee_ask"] = service.fee_for(w.s, v)
                     row["out"] = service.say_time(v.out_at)
+                    row["read"] = v.read
                 if v.state == "inside":
                     row["inside_minutes"] = int((w.now - v.called_at).total_seconds() // 60)
                 out["visits"].append(row)
@@ -396,14 +399,38 @@ class BookIn(BaseModel):
     lang: Literal["en", "ta", "te"] = "en"
     here: bool = True
     reason: Annotated[str, Field(max_length=300)] = ""
+    patient: int | None = None                          # the staff chose this person from the list, or scanned the old slip
+    area: Annotated[str, Field(max_length=80)] = ""
+    no_wa: bool = False
+
+
+def patient_of(w: Who, pid: int) -> Patient:
+    p = w.s.get(Patient, pid)
+    if p is None or p.clinic_id != w.clinic.id or p.consent == "del":
+        raise Problem("Not found", 404)
+    return w.s.get_one(Patient, p.joined_id) if p.joined_id else p
+
+
+def right_phone(text: str) -> str:
+    phone = service.clean_phone(text)
+    if phone and not 7 <= len(phone) <= 15:
+        raise Problem("This phone number is not complete")
+    return phone
 
 
 @api.post("/walkin")
 def walkin(body: BookIn, w: Me):
     """A person at the counter without a token."""
     w.need("desk")
-    v, new = service.book(w.s, w.clinic, body.doctor, w.now.date(), body.session, "walkin", name=body.name,
-                          phone=body.phone, age=body.age, sex=body.sex, lang=body.lang, reason=body.reason)
+    phone, name = right_phone(body.phone), " ".join(body.name.split())
+    p = patient_of(w, body.patient) if body.patient else None
+    if p:                                               # the same person: keep what is on file, add what is new
+        p.name, p.age, p.sex = name or p.name, body.age if body.age is not None else p.age, body.sex or p.sex
+        p.phone = phone or p.phone
+    else:
+        p = service.find_patient(w.s, w.clinic, name, phone, body.age, body.sex, body.lang, w.now)
+    p.area, p.no_wa = " ".join(body.area.split()) or p.area, body.no_wa if phone else p.no_wa
+    v, new = service.book(w.s, w.clinic, body.doctor, w.now.date(), body.session, "walkin", patient=p, reason=body.reason)
     if body.here and v.state == "booked":
         service.arrive(w.s, w.clinic, v)
     changed(w)
@@ -464,6 +491,20 @@ def urgent(vid: int, body: Urgent, w: Me):
     return {"ok": True}
 
 
+@api.post("/visit/{vid}/soon")
+def soon(vid: int, body: Urgent, w: Me):
+    """Somebody who cannot sit long goes in after the next few people, or waits at the normal place again."""
+    w.need("desk", "doctor")
+    v = service.visit_of(w.s, w.clinic, vid)
+    if w.person.role == "doctor" and v.doctor_id != w.person.id:
+        raise Problem("This is another doctor's patient", 403)
+    service.sooner(w.s, w.clinic, v, body.on)
+    w.log("soon" if body.on else "soon_off", note=f"visit {v.id}")
+    changed(w)
+    d = w.s.get_one(Person, v.doctor_id)
+    return {"before": service.the_line(w.s, w.clinic, d, service.visits(w.s, d, v.day, v.session)).index(v)}
+
+
 @api.post("/visit/{vid}/back")
 def back(vid: int, w: Me):
     w.need("desk")
@@ -506,6 +547,8 @@ class PatientIn(BaseModel):
     lang: Literal["en", "ta", "te"] | None = None
     allergy: Annotated[str, Field(max_length=200)] | None = None
     old_done: bool | None = None
+    area: Annotated[str, Field(max_length=80)] | None = None
+    no_wa: bool | None = None
 
 
 @api.patch("/visit/{vid}/patient")
@@ -513,34 +556,34 @@ def patient_edit(vid: int, body: PatientIn, w: Me):
     w.need("desk")
     p = service.visit_of(w.s, w.clinic, vid).patient
     for k, val in body.model_dump(exclude_none=True).items():
-        setattr(p, k, service.clean_phone(val) if k == "phone" else " ".join(val.split()) if k in ("name", "allergy") else val)
+        setattr(p, k, right_phone(val) if k == "phone" else " ".join(val.split()) if k in ("name", "allergy", "area") else val)
     changed(w)
     return {"ok": True}
 
 
 @api.get("/patients")
 def patients(w: Me, q: str = ""):
-    """Search by name or phone. Counts only: the desk never gets old slips."""
+    """Search by name, phone or patient number. Counts only: the desk never gets old slips."""
     w.need("desk")
-    q = q.strip()
-    digits = service.clean_phone(q)
-    rows = []
-    for p in service.search(w.s, (Patient.clinic_id == w.clinic.id) & (Patient.consent != "del"), q, digits if len(digits) >= 3 else ""):
+    rows, who = [], {d.id: d.name for d in w.s.scalars(select(Person).where(Person.clinic_id == w.clinic.id, Person.role == "doctor"))}
+    for p in service.search(w.s, (Patient.clinic_id == w.clinic.id) & (Patient.consent != "del"), q):
         n, last = w.s.execute(select(func.count(), func.max(Visit.day)).where(Visit.patient_id == p.id,
                                                                               Visit.state == "done")).one()
-        rows.append({"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "visits": n,
+        by = w.s.scalar(select(Visit.doctor_id).where(Visit.patient_id == p.id, Visit.state == "done").order_by(Visit.day.desc(), Visit.id.desc()).limit(1))
+        rows.append({"id": p.id, "name": p.name, "age": p.age, "sex": p.sex, "phone": p.phone, "pno": service.pno(p), "area": p.area, "no_wa": p.no_wa, "doctor": who.get(by), "visits": n,
                      "last": service.say_day(last) if last else None, "old_done": p.old_done})
-    total = w.s.scalar(select(func.count()).where(Patient.clinic_id == w.clinic.id, Patient.consent != "del"))
+    total = w.s.scalar(select(func.count()).where(Patient.clinic_id == w.clinic.id, Patient.consent != "del", Patient.joined_id.is_(None)))
     return {"rows": rows, "total": total}
 
 
 @api.post("/visit/{vid}/photo")
 def photo(vid: int, w: Me, file: Annotated[UploadFile, File()], kind: Annotated[Literal["slip", "old", "report"], Form()] = "slip",
-          day: Annotated[date | None, Form()] = None):
-    """Today's written slip, or one page of the old papers."""
+          day: Annotated[date | None, Form()] = None, boxes: Annotated[str, Form(max_length=90000)] = ""):
+    """Today's written slip, or one page of the old papers. `boxes`: what the browser read in the next visit boxes."""
     w.need("desk")
     v = service.visit_of(w.s, w.clinic, vid)
     out = add_photo(w.s, w.clinic, v, file.file.read(config.MAX_UPLOAD_MB * 1024 * 1024 + 1), kind, day, w.now)
+    again.keep_boxes(v, boxes)
     changed(w)
     return out
 
@@ -617,7 +660,8 @@ def slip_data(w: Who, v: Visit) -> dict:
             "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area, "look": service.look(w.clinic),
             "doctor": ", ".join(x for x in (d.name, d.degree) if x), "reg": d.reg_no, "name": v.patient.name,
             "age": " / ".join(str(x) for x in (v.patient.age, v.patient.sex) if x not in (None, "")),
-            "date": service.say_day(v.day)}
+            "date": service.say_day(v.day), "pno": service.pno(v.patient), "boxes": service.conf(w.clinic).visit.boxes,
+            "big": service.conf(w.clinic).queue.senior_big and service.is_senior(service.conf(w.clinic), v.patient.age)}
 
 
 @api.get("/print-test")
@@ -629,7 +673,7 @@ def print_test(w: Me, doctor: int = 0):
     design = (service.doc_conf(d).slip if d else None) or service.conf(w.clinic).slip
     return {"design": design.model_dump(), "mm": design.size, "qr": qr_svg("VTEST23456789"), "token": f"{d.letter if d else 'A'}14",
             "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names), "area": w.clinic.area, "look": service.look(w.clinic), "doctor": ", ".join(x for x in (d.name, d.degree) if x) if d else "Dr. Sample",
-            "reg": d.reg_no if d else "", "name": "Sample Patient", "age": "34 / M", "date": service.say_day(w.now.date()),
+            "reg": d.reg_no if d else "", "name": "Sample Patient", "age": "34 / M", "date": service.say_day(w.now.date()), "pno": "P-1042", "boxes": service.conf(w.clinic).visit.boxes,
             "reference": (config.FILES / str(w.clinic.id) / f"reference-{doctor}.jpg").exists()}
 
 
@@ -656,7 +700,7 @@ def spare_tokens(w: Who) -> list[dict]:
             tokens.append({"number": n, "code": code, "qr": qr_svg(code), "token": service.token(d, n)})
         out.append({"doctor": d.id, "session": x.id, "tokens": tokens,
                     "slip": {"design": design.model_dump(), "mm": design.size, "clinic": w.clinic.name, "names": service.conf(w.clinic).names(w.clinic.names),
-                             "area": w.clinic.area, "look": service.look(w.clinic), "doctor": ", ".join(t for t in (d.name, d.degree) if t), "reg": d.reg_no, "date": service.say_day(w.now.date())}})
+                             "area": w.clinic.area, "look": service.look(w.clinic), "doctor": ", ".join(t for t in (d.name, d.degree) if t), "reg": d.reg_no, "date": service.say_day(w.now.date()), "pno": "", "boxes": service.conf(w.clinic).visit.boxes}})
     return out
 
 
@@ -676,6 +720,8 @@ class SpareWalkin(BaseModel):
     sex: Literal["", "M", "F", "O"] = ""
     lang: Literal["en", "ta", "te"] = "en"
     at: datetime
+    area: Annotated[str, Field(max_length=80)] = ""
+    no_wa: bool = False
 
 
 class Step(BaseModel):
@@ -819,7 +865,7 @@ def doctor_page(w: Me):
             "away": len([v for v in todays if v.state == "booked"]),
             "tests": len([v for v in todays if v.state == "test"]),
             "can_bring_back": service.token(d, last.number) if last and last.state == "counter" else None,
-            "next": [{"id": v.id, "token": service.token(d, v.number), "name": v.patient.name, "lane": v.lane, "urgent": v.urgent,
+            "next": [{"id": v.id, "token": service.token(d, v.number), "name": v.patient.name, "lane": v.lane, "urgent": v.urgent, "soon": v.soon_at is not None,
                       "arrived": service.say_time(v.arrived_at)} for v in ahead[:3]]}
     if cur:
         out["current"] = patient_view(w, d, cur) | {"since": cur.called_at.isoformat()}
@@ -841,7 +887,7 @@ def doctor_pack(w: Me):
     if x is None:
         return {"line": []}
     ahead = service.the_line(w.s, w.clinic, d, service.visits(w.s, d, w.now.date(), x.id))
-    return {"line": [patient_view(w, d, v) | {"lane": v.lane, "urgent": v.urgent, "arrived": service.say_time(v.arrived_at)} for v in ahead[:12]]}
+    return {"line": [patient_view(w, d, v) | {"lane": v.lane, "urgent": v.urgent, "soon": v.soon_at is not None, "arrived": service.say_time(v.arrived_at)} for v in ahead[:12]]}
 
 
 class OfflineNext(BaseModel):

@@ -8,7 +8,7 @@ from __future__ import annotations
 import io
 import random
 import shutil
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import delete, select
@@ -166,10 +166,36 @@ def fill(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, past_week
                 doc = first if v.doctor_id == first.id else second
                 s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=v.patient_id, visit_id=v.id, kind="slip", day=day, page=1, file=picture(doc, v.patient, day), added=real))
         service.arrive(s, clinic, next(v for v in order[first.id] if v.state == "booked"))
+        some_new_things(s, clinic, first, pats, order[first.id], real)
         phone_calls(s, clinic, [v for v in order[first.id] if v.source == "call"], start - timedelta(minutes=48))
         s.flush()
     finally:
         clock.playing.set(before)
+
+
+def some_new_things(s: Db, clinic: Clinic, doctor: Person, pats: list[Patient], line: list[Visit], real: datetime) -> None:
+    """To try: two people with one name and no phone, a patient without WhatsApp who has to be called, and next visits that are asked for."""
+    today, old = real.date(), real - timedelta(days=40)
+
+    def was(p: Patient, back: int, nxt: date | None, number: int) -> Visit:
+        at = datetime.combine(today - timedelta(days=back), datetime.min.time()) + timedelta(hours=18, minutes=number % 50)
+        v = Visit(code=security.code(), clinic_id=clinic.id, doctor_id=doctor.id, patient=p, day=at.date(), session="s1", number=number, source="walkin", state="done", booked_at=at,
+                  come_at=at, arrived_at=at, called_at=at, out_at=at + timedelta(minutes=6), done_at=at + timedelta(minutes=9), marks=[], told_come=True, paid_by="cash",
+                  fee=service.doc_conf(doctor).fee, tablets="given", next_visit=nxt)
+        s.add(v)
+        return v
+    a, b = (Patient(clinic_id=clinic.id, name="Murugan", age=age, sex="M", phone="", area=area, lang="ta", created=old, consent="yes") for age, area in ((71, "Anna Nagar"), (58, "Perambur")))
+    c = Patient(clinic_id=clinic.id, name="Pushpa", age=66, sex="F", phone="9840022114", no_wa=True, area="Ayanavaram", lang="ta", created=old, consent="yes")
+    s.add_all([a, b, c])
+    s.flush()
+    was(a, 22, None, 801)
+    was(b, 15, None, 802)
+    v = was(c, 28, today + timedelta(days=2), 803)
+    v.reminded, v.answer = True, "call"
+    v = was(pats[-1], 27, today + timedelta(days=3), 804)
+    pats[-1].area = "Kolathur"
+    for x in [v for v in line if v.state == "waiting"][-2:-1]:
+        x.patient.age, x.patient.area = 74, "Villivakkam"           # a senior who waits
 
 
 def remove(s: Db, clinic: Clinic) -> int:

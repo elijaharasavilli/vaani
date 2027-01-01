@@ -25,6 +25,9 @@ New here? Read [START-HERE.md](START-HERE.md).
 | `phone.txt` | One line, the phone number for the home page. Not in git. On a server use `APP_PHONE` |
 | `app/sample.py`, `demo.py`, `practice.py` | Invented patients: the sample clinic, a demo in a doctor's clinic name, practice for new staff |
 | `app/jobs.py` | Reminders, people who did not come, daily numbers, daily backup |
+| `app/again.py`, `nexts.py` | The next visit: the date, the message three days before, the answers 1, 2, 3, and who has to be called |
+| `app/merge.py` | Two records of one person become one, by the doctor, with undo |
+| `app/static/js/boxes.js` | The next visit boxes on the slip, and how the browser reads a photo of them. Nothing goes to another service |
 | `app/records.py` | The doctor's own patients: search, copy, delete after 7 days |
 | `app/vault.py`, `backup.py`, `upgrade.py` | Locked photos, backups, and bringing old data up to date |
 | `app/whatsapp.py` | WhatsApp Cloud API, only in live mode |
@@ -50,6 +53,8 @@ With `TEST_DATABASE_URL=postgresql+psycopg://...` the same tests run on PostgreS
 - Feedback is read by the owner only. The name is hidden unless the patient allows a call.
 - The database cannot search inside a locked name. Compare in Python: `service.search`.
 - A second code protects the All clinics page (`security.second_ok`). `sudo clinturn password` switches it off when the phone is lost.
+- The app never decides by name and age who somebody is. The staff choose from the list, or scan the old slip.
+- The phone number is never printed on a slip. What the camera read in the boxes counts only after a person said yes.
 - No price on the website or on a clinic's page. `tests/test_v14.py` checks it.
 - The voice of a caller is never stored. The words are deleted after a week.
 - The QR holds only a random code. No message names an illness or a tablet.
@@ -78,7 +83,7 @@ One Ubuntu 24.04 server, one command: `sudo bash clinturn/server/install.sh`. Ev
 
 ### WhatsApp
 
-Set `APP_MESSAGE_MODE=live`, `APP_WA_TOKEN`, `APP_WA_SECRET`, `APP_WA_VERIFY`, and the number id of each clinic on the All clinics page. The webhook is `/hook/whatsapp`. Messages outside 24 hours need approved templates named `clinic_booked`, `clinic_link`, `clinic_come_now`, `clinic_late`, `clinic_leave`, `clinic_cancelled`, `clinic_slip`, `clinic_reminder`, `clinic_missed`, `clinic_code`, `clinic_report`, each with one variable in the body.
+Set `APP_MESSAGE_MODE=live`, `APP_WA_TOKEN`, `APP_WA_SECRET`, `APP_WA_VERIFY`, and the number id of each clinic on the All clinics page. The webhook is `/hook/whatsapp`. Messages outside 24 hours need approved templates named `clinic_booked`, `clinic_link`, `clinic_come_now`, `clinic_late`, `clinic_leave`, `clinic_cancelled`, `clinic_slip`, `clinic_reminder`, `clinic_new_date`, `clinic_missed`, `clinic_code`, `clinic_report`, each with one variable in the body.
 
 Before 1.3 the settings began with `VAANI_`. Those still work.
 

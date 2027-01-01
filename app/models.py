@@ -15,8 +15,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 from sqlalchemy.types import TypeDecorator
 
 from . import vault
@@ -72,6 +73,7 @@ class Clinic(Base):
     parent: Mapped[int | None] = mapped_column(Integer)          # practice: the real clinic it copies
     ends: Mapped[datetime | None] = mapped_column(DateTime)      # demo and practice are deleted after this
     main_id: Mapped[int | None] = mapped_column(Integer, index=True)      # a branch: its main clinic. See branches.py
+    patients: Mapped[int] = mapped_column(Integer, default=1000)  # the last patient number that was given
 
 
 class Person(Base):
@@ -124,7 +126,38 @@ class Patient(Base):
     consent: Mapped[str] = mapped_column(String(3), default="")  # yes, no, or empty when nobody asked yet
     consent_at: Mapped[datetime | None] = mapped_column(DateTime)
     created: Mapped[datetime] = mapped_column(DateTime)
-    __table_args__ = (Index("patients_phone", "clinic_id", "phone"),)
+    number: Mapped[int | None] = mapped_column(Integer)          # printed on the slip as P-1042, own numbers in every clinic
+    area: Mapped[str] = mapped_column(Locked, default="")        # the area or the father's name, to tell two people with one name apart
+    no_wa: Mapped[bool] = mapped_column(Boolean, default=False)  # this phone has no WhatsApp: nothing is sent, somebody calls
+    aged: Mapped[date | None] = mapped_column(Date)              # the age was right on this day. It grows by itself every year
+    joined_id: Mapped[int | None] = mapped_column(Integer)       # this record was joined into that one, and is not shown any more
+    __table_args__ = (Index("patients_phone", "clinic_id", "phone"), Index("patients_number", "clinic_id", "number"))
+
+    @validates("age")
+    def _new_age(self, _, value):
+        if value != self.age:
+            self.aged = None            # the daily work writes the day
+        return value
+
+
+@event.listens_for(Patient, "before_insert")
+def _give_number(_, con, p: Patient) -> None:
+    """The next free number of this clinic. The one sentence in the database makes two laptops safe."""
+    if p.number is None and p.consent != "del":
+        t = Clinic.__table__
+        p.number = con.execute(t.update().where(t.c.id == p.clinic_id).values(patients=t.c.patients + 1).returning(t.c.patients)).scalar_one()
+
+
+class Join(Base):
+    """Two records of one person were made one by a doctor. Holds what is needed to take it back."""
+    __tablename__ = "joins"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    clinic_id: Mapped[int] = mapped_column(ForeignKey("clinics.id"), index=True)
+    keep_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    gone_id: Mapped[int] = mapped_column(ForeignKey("patients.id"))
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    moved: Mapped[dict] = mapped_column(LockedJson, default=dict)
+    at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Counter(Base):
@@ -157,6 +190,7 @@ class Visit(Base):
     lane: Mapped[str] = mapped_column(String(8), default="ontime")
     urgent: Mapped[bool] = mapped_column(Boolean, default=False)
     calls: Mapped[int] = mapped_column(Integer, default=0)       # how often this patient went in
+    soon_at: Mapped[int | None] = mapped_column(Integer)         # may not wait long: goes in after so many calls of this session, or earlier if it is the turn
     due: Mapped[int] = mapped_column(Integer, default=0)         # a late patient goes in after so many calls of this session
     misses: Mapped[int] = mapped_column(Integer, default=0)      # called, but was not there
     reason: Mapped[str] = mapped_column(Locked, default="")
@@ -174,6 +208,8 @@ class Visit(Base):
     paid_by: Mapped[str] = mapped_column(String(6), default="")
     next_visit: Mapped[date | None] = mapped_column(Date)
     reminded: Mapped[bool] = mapped_column(Boolean, default=False)
+    answer: Mapped[str] = mapped_column(String(8), default="")   # to the reminder: asked, asked2, call, called, booked, no, date
+    read: Mapped[dict | None] = mapped_column(LockedJson)        # what the next visit boxes on the photo say, until the visit is finished
     tablets: Mapped[str] = mapped_column(String(8), default="")  # given, left, none
     patient: Mapped[Patient] = relationship(lazy="joined")
     __table_args__ = (UniqueConstraint("doctor_id", "day", "session", "number"),

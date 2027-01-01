@@ -3,6 +3,8 @@
 Elijah's rule: a person who comes after their number was passed lets one more person go in, and
 goes after that one. Token 1 comes while 2 is inside: 3, then 1, then 4. A clinic can change it to
 nobody or two people. When many are late, one late and one on time person take turns.
+
+Somebody who may not wait long (`soon`) goes in after so many others, and never later than without it.
 """
 from __future__ import annotations
 
@@ -20,11 +22,28 @@ class Waiting:
     lane: str = ONTIME          # late, or back from a test, waits in the late lane
     urgent: bool = False
     owed: int = 0               # a late person lets so many others go in first
+    soon: int | None = None     # a person who cannot wait long goes in after so many others
 
 
 def order(waiting: Iterable[Waiting], last_lane: str = ONTIME, rule: str = "alternate") -> list[Waiting]:
     """Who goes in, in order. `last_lane` is the lane of the last person who was called."""
     people = list(waiting)
+    line = turns(people, last_lane, rule)
+    soon = sorted((w for w in people if w.soon is not None and not w.urgent), key=lambda w: (w.soon, w.arrived, w.number))
+    if not soon:
+        return line
+    out: list[Waiting] = []
+    while line:
+        pick = line[0] if line[0].urgent else next((w for w in soon if w.soon <= len(out)), line[0])
+        line.remove(pick)
+        if pick in soon:
+            soon.remove(pick)
+        out.append(pick)
+    return out
+
+
+def turns(people: list[Waiting], last_lane: str, rule: str) -> list[Waiting]:
+    """The order without anybody who cannot wait long."""
     urgent = sorted((w for w in people if w.urgent), key=lambda w: (w.arrived, w.number))
     late = sorted((w for w in people if not w.urgent and w.lane == LATE), key=lambda w: (w.arrived, w.number))
     ontime = sorted((w for w in people if not w.urgent and w.lane != LATE), key=lambda w: w.number)

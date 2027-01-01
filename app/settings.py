@@ -72,13 +72,28 @@ class Queue(Base):
     late_after: Annotated[int, Field(ge=0, le=2)] = 1            # with "alternate": so many people go in before the late one
     come_now_before: Annotated[int, Field(ge=0, le=20)] = 2
     late_choices: list[Annotated[int, Field(ge=1, le=240)]] = [10, 15, 30]
+    senior_age: Annotated[int, Field(ge=50, le=100)] = 65        # from this age the counter sees "Senior"
+    soon_after: Annotated[int, Field(ge=0, le=5)] = 2            # somebody who cannot wait long goes in after so many others
+    senior_auto: bool = False                                    # False: the staff press the button each time
+    senior_wait: Annotated[int, Field(ge=5, le=240)] = 30        # the counter is told when a senior waits longer than this
+    senior_big: bool = True                                      # bigger name and token on the slip
 
 
 class Visit(Base):
-    next_visit_days: list[Annotated[int, Field(ge=1, le=365)]] = [7, 14, 30]
-    reminder_days: Annotated[int, Field(ge=0, le=30)] = 2
+    next_visit_days: list[Annotated[int, Field(ge=1, le=365)]] = [7, 14, 30]      # before 1.7. Now `boxes` is used
+    boxes: Annotated[list[Annotated[int, Field(ge=1, le=365)]], Field(min_length=4, max_length=4)] = [7, 15, 30, 60]      # printed on the slip, and the buttons at the counter
+    remind_again: bool = True            # one more message on the day before, when nobody answered
+    ask_missed: bool = True              # did not come: two days later we ask if they want a new date
+    reminder_days: Annotated[int, Field(ge=0, le=30)] = 3
     reminder_time: Clock = "10:00"
     patient_gets_slip: bool = True
+
+    @field_validator("boxes")
+    @classmethod
+    def upwards(cls, v):
+        if len(set(v)) != 4:
+            raise ValueError("The four next visit boxes must have different numbers")
+        return sorted(v)
 
 
 def luminance(colour: str) -> float:
@@ -158,10 +173,11 @@ class Screen(Base):
     phone_print: Literal["phone", "direct", "laptop"] = "phone"      # after a staff phone scans a QR: ask there, print at once, or ask on the laptop
 
 
-SLIP_FIELDS = ("clinic", "doctor", "token", "name", "age", "date", "qr", "table", "warning")
+SLIP_FIELDS = ("clinic", "doctor", "token", "name", "age", "date", "pno", "qr", "table", "next", "warning")
+NEWER = ("pno", "next")                  # came with 1.7: off in a design that was saved before, so nothing lands on printed words
 PAPERS = {"A5": (148, 210), "A6": (105, 148), "HALF_A4": (210, 148), "ROLL80": (80, 150)}
 START = {"clinic": (8, 8), "doctor": (8, 19), "token": (8, 32), "name": (36, 34), "age": (36, 42),
-         "date": (36, 48), "qr": (116, 8), "table": (8, 60), "warning": (8, 197)}
+         "date": (36, 48), "pno": (80, 48), "next": (8, 176), "qr": (116, 8), "table": (8, 60), "warning": (8, 197)}
 
 
 class SlipField(Base):
@@ -196,12 +212,18 @@ class SlipDesign(Base):
         extra = set(v) - set(SLIP_FIELDS)
         if extra:
             raise ValueError(f"Unknown slip item: {', '.join(sorted(extra))}")
-        return {**start_fields(), **v}
+        start = start_fields()
+        if v:
+            for k in NEWER:
+                start[k].mode = "out"
+        return {**start, **v}
 
     @model_validator(mode="after")
     def on_paper(self):
         w, h = self.size
         for name, f in self.fields.items():
+            if f.mode == "out":
+                f.x, f.y = min(f.x, w - 5), min(f.y, h - 3)
             if f.mode == "print" and (f.x > w - 5 or f.y > h - 3):
                 raise ValueError(f"'{name}' is outside the {self.paper} paper")
         return self

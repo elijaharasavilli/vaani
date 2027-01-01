@@ -91,7 +91,7 @@ def send_link(s: Db, clinic: Clinic, row: Call, now: datetime) -> None:
             service.tell(s, s.get_one(Clinic, v.clinic_id), v, "booked", now)
         row.state, row.visit_id, row.name = "has", mine[0].id, mine[0].patient.name
         return
-    known = s.scalar(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == row.phone).order_by(Patient.id.desc()).limit(1))
+    known = s.scalar(select(Patient).where(Patient.clinic_id == clinic.id, Patient.phone == row.phone, Patient.joined_id.is_(None)).order_by(Patient.id.desc()).limit(1))
     c = service.conf(clinic)
     lang, key = c.lang(known.lang if known else "en"), secrets.token_urlsafe(18)
     s.add(Code(key=key, kind="call", phone=row.phone, hidden="", data={"clinic": clinic.id, "branches": [c.id for c in all_here] if len(all_here) > 1 else []}, tries=0, ends=now + timedelta(hours=PASS_HOURS)))

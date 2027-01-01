@@ -333,13 +333,13 @@ def test_reminder_once_and_return_is_counted(clinic, screens):
     a.post("/api/doctor/next", {"expect": None})
     a.post("/api/doctor/next", {"expect": v})
     desk.post(f"/api/visit/{v}/finish", {"fee": 0, "paid_by": "free", "next_visit": "2027-01-14"})
-    at("11:00", date(2027, 1, 11))
+    at("11:00", date(2027, 1, 10))
     jobs.once()
     assert rows("reminder") == []
-    at("09:59", date(2027, 1, 12))
+    at("09:59", date(2027, 1, 11))
     jobs.once()
     assert rows("reminder") == []
-    at("10:00", date(2027, 1, 12))
+    at("10:00", date(2027, 1, 11))
     jobs.once()
     jobs.once()
     assert len(rows("reminder")) == 1 and "14 Jan 2027" in rows("reminder")[0]
