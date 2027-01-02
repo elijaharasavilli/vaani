@@ -4,6 +4,10 @@ Tokens, slips and a private page for every doctor, for small clinics. Patients b
 
 ![The front desk: the clinic now, today's queue, and the slip of the next patient](docs/front-desk.jpg)
 
+https://github.com/user-attachments/assets/fd1b259b-0abb-4b07-8740-0952da1e830e
+
+People in the film: Microsoft Rocketbox (MIT).
+
 ![The doctor's page: the patient inside, and every old slip](docs/doctor.jpg)
 
 Malar Clinic and everybody in these pictures are invented.
