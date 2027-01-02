@@ -209,20 +209,29 @@ class Talk:
             if not text:                        # a new call begins at the beginning
                 self.clear()
             text = in_numbers(text)
-            wants = "urgent" if URGENT.search(text) else "person" if PERSON.search(text) or (text == "0" and self.c.step != "age") else ""
-            if wants:
-                self.clear()
-                self.outcome = wants
-                self.add(wants)
+            if self._needs_a_person(text):
                 return self.replies
         words = set(re.findall(r"[^\W\d_]+(?:[\u0B80-\u0C7F]+)*", text.casefold())) | {text.casefold()}
         found = lang_of(text)
         if found in self.langs:
             self.c.lang = found
-        b = conf(self.clinic).booking
-        if self.via == "call" and not b.calls:
+        if self.via == "call" and not conf(self.clinic).booking.calls:
             self.add("off")
-            return self.replies
+        elif not self._about_language(text, words) and not self._about_next_visit(text):
+            self._go_on(text, words)
+        return self.replies
+
+    def _needs_a_person(self, text: str) -> bool:
+        """An emergency, or the caller wants a human. The assistant stops at once."""
+        wants = "urgent" if URGENT.search(text) else "person" if PERSON.search(text) or (text == "0" and self.c.step != "age") else ""
+        if wants:
+            self.clear()
+            self.outcome = wants
+            self.add(wants)
+        return bool(wants)
+
+    def _about_language(self, text: str, words: set[str]) -> bool:
+        """The patient names a language, or answers which one. True: this message is answered."""
         for w, code in LANGS.items():
             if w in words and len(words) <= 2 and code in self.langs and len(self.langs) > 1:
                 self.c.lang = code
@@ -230,22 +239,29 @@ class Talk:
                     p.lang = code
                 if self.c.step in ("", "lang"):
                     self.start()
-                    return self.replies
-        if self.c.step == "lang":
-            i = self.pick(text, 3)
-            code = ("ta", "te", "en")[i] if i is not None else ""
-            if code not in self.langs:
-                self.raw(self.which_lang())
-            else:
-                self.c.lang = code
-                self.start()
-            return self.replies
-        if self.via == "whatsapp" and text in ("1", "2", "3") and self.c.step in ("", "why"):
-            rows = again.asked(self.s, self.clinic, [p.id for p in self.known], self.now)
-            if rows:
-                self.clear()
-                self.answer(rows, text)
-                return self.replies
+                    return True
+        if self.c.step != "lang":
+            return False
+        i = self.pick(text, 3)
+        code = ("ta", "te", "en")[i] if i is not None else ""
+        if code not in self.langs:
+            self.raw(self.which_lang())
+        else:
+            self.c.lang = code
+            self.start()
+        return True
+
+    def _about_next_visit(self, text: str) -> bool:
+        """1, 2 or 3 after the message about the next visit. True: this message is answered."""
+        if self.via != "whatsapp" or text not in ("1", "2", "3") or self.c.step not in ("", "why"):
+            return False
+        rows = again.asked(self.s, self.clinic, [p.id for p in self.known], self.now)
+        if rows:
+            self.clear()
+            self.answer(rows, text)
+        return bool(rows)
+
+    def _go_on(self, text: str, words: set[str]) -> None:
         first = self.via == "call" and not text
         if first and not self.c.lang and len(self.langs) > 1:
             self.raw(say("hello", "en", clinic=self.clinic.name))
@@ -257,15 +273,13 @@ class Talk:
             self.status()
         elif words & WAIT and (self.c.data or {}).get("full"):
             self.wait()
-        elif self.c.step == "":
-            if first or words & BOOK or name_age(text)[1] is not None:
-                self.start(text)
-            else:
-                self.raw(say("hello", self.lang, clinic=self.clinic_name()))
-                self.add("help")
-        else:
+        elif self.c.step != "":
             getattr(self, "on_" + self.c.step)(text, words)
-        return self.replies
+        elif first or words & BOOK or name_age(text)[1] is not None:
+            self.start(text)
+        else:
+            self.raw(say("hello", self.lang, clinic=self.clinic_name()))
+            self.add("help")
 
     # ------------------------------------------------------------ the answer to "your next visit is on ..."
     def answer(self, rows: list[Visit], text: str) -> None:

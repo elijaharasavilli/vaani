@@ -513,13 +513,8 @@ class NewBill(BaseModel):
     branches: Annotated[int, Field(ge=0, le=50)] | None = None           # empty: as many as there are now
 
 
-@admin.post("/clinics/{cid}/bills")
-def bill_new(cid: int, body: NewBill, s: Boss):
-    c = one(s, cid)
-    p, n = Plan.model_validate(c.plan or {}), min(body.pay_months or body.months, body.months)
-    if c.main_id:
-        raise Problem("A branch has no bill of its own. It is a line on the bill of the main clinic")
-    more = len(branches.family(s, c)) - 1 if body.branches is None else body.branches
+def bill_ready(s, c: Clinic, body: NewBill, p: Plan, more: int) -> None:
+    """Every price is written down, and no other bill covers this time."""
     if more and p.extra_branch is None:
         raise Problem("Write the price of each branch first, and save it")
     if not p.monthly:
@@ -531,6 +526,9 @@ def bill_new(cid: int, body: NewBill, s: Boss):
     for b in s.scalars(select(Bill).where(Bill.clinic_id == c.id)):
         if b.month < later(body.month, body.months).isoformat()[:7] and body.month < later(b.month, b.months).isoformat()[:7]:
             raise Problem(f"Bill {b.number} already covers this time")
+
+
+def bill_lines(body: NewBill, p: Plan, n: int, more: int) -> list[list]:
     of = "" if n == 1 else f", {n} months" + (f" (for {body.months})" if n != body.months else "")
     lines = [[f"{'Premium' if p.tier == 'premium' else 'Normal'} plan{of}", p.monthly * n]]
     if body.extra_doctors:
@@ -539,6 +537,18 @@ def bill_new(cid: int, body: NewBill, s: Boss):
         lines.append([f"More branches: {more}{of}", p.extra_branch * more * n])
     if body.setup:
         lines.append(["Setting up, once", p.setup_fee])
+    return lines
+
+
+@admin.post("/clinics/{cid}/bills")
+def bill_new(cid: int, body: NewBill, s: Boss):
+    c = one(s, cid)
+    p, n = Plan.model_validate(c.plan or {}), min(body.pay_months or body.months, body.months)
+    if c.main_id:
+        raise Problem("A branch has no bill of its own. It is a line on the bill of the main clinic")
+    more = len(branches.family(s, c)) - 1 if body.branches is None else body.branches
+    bill_ready(s, c, body, p, more)
+    lines = bill_lines(body, p, n, more)
     b = Bill(clinic_id=c.id, number=(s.scalar(select(func.max(Bill.number))) or 100) + 1, month=body.month, months=body.months, lines=lines, total=sum(x[1] for x in lines),
              made=service.now_at(c).date())
     s.add(b)

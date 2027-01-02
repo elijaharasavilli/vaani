@@ -170,6 +170,27 @@ def add_doctor(s: Db, there: Clinic, p: Person) -> Person:
 
 
 # ---------------------------------------------------------------- one WhatsApp number for all
+def named(rows: list[Clinic], said: str) -> Clinic | None:
+    """The branch the patient means: its number in the question, or a part of its name."""
+    return next((x for i, x in enumerate(rows, 1) if said == str(i) or (len(said) > 3 and said.casefold() in place(x).casefold())), None)
+
+
+def only_token(s: Db, clinics: list[int], phone: str, said: str, now: datetime) -> int | None:
+    """The one branch with an open token, when the patient wants to cancel it or asks about it."""
+    from .chat import CANCEL, STATUS
+    opened = set(s.scalars(select(Visit.clinic_id).join(Patient, Visit.patient_id == Patient.id).where(
+        Visit.clinic_id.in_(clinics), Patient.phone == phone, Visit.day >= now.date(), Visit.state.in_(("booked", "waiting")))))
+    return opened.pop() if len(opened) == 1 and set(said.casefold().split()) & (CANCEL | STATUS) else None
+
+
+def asked_here(s: Db, clinics: list[int], phone: str, last: int, now: datetime) -> int | None:
+    """The branch that asked this phone about a next visit. Nobody, while another talk is still open."""
+    from . import again
+    talk = s.get(Chat, (last, phone, "whatsapp"))
+    busy = talk is not None and talk.step not in ("", "why") and now - talk.at < timedelta(minutes=30)
+    return None if busy else again.by_phone(s, clinics, phone, now)
+
+
 def choose(s: Db, main: Clinic, phone: str, text: str, now: datetime) -> tuple[Clinic | None, str, str]:
     """(the branch, what to tell it, or the question back to the patient)."""
     rows = sharing(s, main)
@@ -182,17 +203,14 @@ def choose(s: Db, main: Clinic, phone: str, text: str, now: datetime) -> tuple[C
         s.add(c)
     by_id, kept = {x.id: x for x in rows}, c.data or {}
     if said in ("1", "2", "3") and not (c.step == "ask" and now - c.at < ASKING):       # the answer to "your next visit is on ..."
-        from . import again
-        talk = s.get(Chat, (kept.get("clinic") or 0, phone, "whatsapp"))
-        busy = talk is not None and talk.step not in ("", "why") and now - talk.at < timedelta(minutes=30)
-        hit = None if busy else again.by_phone(s, list(by_id), phone, now)
+        hit = asked_here(s, list(by_id), phone, kept.get("clinic") or 0, now)
         if hit:
             c.step, c.data, c.at = "", {"clinic": hit}, now
             return by_id[hit], text, ""
     if said.casefold() in CHANGE:
         c.step, kept = "", {}
     elif c.step == "ask" and now - c.at < ASKING:
-        hit = next((x for i, x in enumerate(rows, 1) if said == str(i) or (len(said) > 3 and said.casefold() in place(x).casefold())), None)
+        hit = named(rows, said)
         if hit:
             first = kept.get("text", "")
             c.step, c.data, c.at = "", {"clinic": hit.id}, now
@@ -201,11 +219,9 @@ def choose(s: Db, main: Clinic, phone: str, text: str, now: datetime) -> tuple[C
         c.at = now
         return by_id[kept["clinic"]], text, ""
     elif not c.step:                    # one open token in one branch: they mean that one, unless they want a new token
-        from .chat import CANCEL, STATUS
-        opened = set(s.scalars(select(Visit.clinic_id).join(Patient, Visit.patient_id == Patient.id).where(
-            Visit.clinic_id.in_(by_id), Patient.phone == phone, Visit.day >= now.date(), Visit.state.in_(("booked", "waiting")))))
-        if len(opened) == 1 and set(said.casefold().split()) & (CANCEL | STATUS):
-            return by_id[opened.pop()], text, ""
+        hit = only_token(s, list(by_id), phone, said, now)
+        if hit:
+            return by_id[hit], text, ""
     first = "" if said.casefold() in CHANGE or said.isdigit() else said or kept.get("text", "")
     c.step, c.data, c.at = "ask", {"text": kept.get("text") or first}, now
     return None, "", "\n".join([f"{main.name}. Which branch?", *(f"{i}. {place(x) if x.name != main.name else x.area or x.name}" for i, x in enumerate(rows, 1)), "Reply with the number."])

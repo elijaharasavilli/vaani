@@ -95,13 +95,13 @@ def newest(s: Db, v: Visit) -> bool:
     return s.scalar(select(Visit.id).where(Visit.patient_id == v.patient_id, Visit.doctor_id == v.doctor_id, Visit.state == "done", Visit.day > v.day).limit(1)) is None
 
 
-def reminders(s: Db, clinic: Clinic, now: datetime) -> int:
-    """From the clinic's reminder time on: the message some days before, once more on the day before, and one after somebody did not come."""
-    c, today, n = conf(clinic).visit, now.date(), 0
-    if now.strftime("%H:%M") < c.reminder_time:
-        return 0
-    mine = (Visit.clinic_id == clinic.id, Visit.state == "done", Visit.next_visit.is_not(None))
-    for v in s.scalars(select(Visit).where(*mine, Visit.reminded.is_(False), Visit.next_visit >= today, Visit.next_visit <= today + timedelta(days=c.reminder_days))):
+def waiting(clinic: Clinic) -> tuple:
+    return Visit.clinic_id == clinic.id, Visit.state == "done", Visit.next_visit.is_not(None)
+
+
+def some_days_before(s: Db, clinic: Clinic, now: datetime, days: int) -> int:
+    today, n = now.date(), 0
+    for v in s.scalars(select(Visit).where(*waiting(clinic), Visit.reminded.is_(False), Visit.next_visit >= today, Visit.next_visit <= today + timedelta(days=days))):
         v.reminded = True
         if has_token(s, v, max(today, v.day + timedelta(days=1))):     # somebody who already has a token needs no reminder
             v.answer = "booked"
@@ -111,25 +111,46 @@ def reminders(s: Db, clinic: Clinic, now: datetime) -> int:
             n += 1
         else:
             v.answer = "call" if v.patient.phone else "nophone"
+    return n
+
+
+def the_day_before(s: Db, clinic: Clinic, now: datetime) -> int:
+    today, n = now.date(), 0
+    for v in s.scalars(select(Visit).where(*waiting(clinic), Visit.answer == "asked", Visit.next_visit == today + timedelta(days=1))):
+        v.answer = "asked2"
+        if has_token(s, v, today):
+            v.answer = "booked"
+        else:
+            ask(s, clinic, v, "reminder", now)
+            n += 1
+    return n
+
+
+def after_missing(s: Db, clinic: Clinic, now: datetime) -> int:
+    today, n = now.date(), 0
+    for v in s.scalars(select(Visit).where(*waiting(clinic), Visit.answer.in_(("asked", "asked2", "call")), Visit.next_visit <= today - timedelta(days=2),
+                                           Visit.next_visit >= today - timedelta(days=9))):
+        if has_token(s, v, v.day + timedelta(days=1)):
+            v.answer = "booked"
+        elif service.reached(v.patient):
+            ask(s, clinic, v, "new_date", now)
+            v.answer = "late"
+            n += 1
+        else:
+            v.answer = "latecall"
+    return n
+
+
+def reminders(s: Db, clinic: Clinic, now: datetime) -> int:
+    """From the clinic's reminder time on: the message some days before, once more on the day before, and one after somebody did not come."""
+    c = conf(clinic).visit
+    if now.strftime("%H:%M") < c.reminder_time:
+        return 0
+    n = some_days_before(s, clinic, now, c.reminder_days)
     if c.remind_again:
-        for v in s.scalars(select(Visit).where(*mine, Visit.answer == "asked", Visit.next_visit == today + timedelta(days=1))):
-            v.answer = "asked2"
-            if has_token(s, v, today):
-                v.answer = "booked"
-            else:
-                ask(s, clinic, v, "reminder", now)
-                n += 1
+        n += the_day_before(s, clinic, now)
     if c.ask_missed:
-        for v in s.scalars(select(Visit).where(*mine, Visit.answer.in_(("asked", "asked2", "call")), Visit.next_visit <= today - timedelta(days=2),
-                                               Visit.next_visit >= today - timedelta(days=9))):
-            if has_token(s, v, v.day + timedelta(days=1)):
-                v.answer = "booked"
-            elif service.reached(v.patient):
-                ask(s, clinic, v, "new_date", now)
-                v.answer = "late"
-                n += 1
-            else:
-                v.answer = "latecall"
+        n += after_missing(s, clinic, now)
     return n
 
 

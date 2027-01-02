@@ -55,7 +55,7 @@ case "${1:-help}" in
   logs) journalctl -u clinturn -n "${2:-60}" --no-pager;;
   restart) systemctl restart clinturn; healthy && echo "It runs again.";;
   update)
-    [ -f "${2:-}" ] || { echo "Use: sudo clinturn update clinturn-1.7.0.zip"; exit 1; }
+    [ -f "${2:-}" ] || { echo "Use: sudo clinturn update clinturn-1.7.1.zip"; exit 1; }
     T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; python3 -m zipfile -e "$2" "$T"; SRC="$(dirname "$(dirname "$(find "$T" -maxdepth 3 -path '*/app/__init__.py' | head -n 1)")")"
     [ -f "$SRC/server/clinturn" ] || { echo "This zip is not the clinic app"; exit 1; }
     echo "Backup first."; run app.backup now >/dev/null

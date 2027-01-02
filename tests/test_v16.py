@@ -280,7 +280,9 @@ def test_whatsapp_asks_which_branch(both, monkeypatch):
         c = s.get(Clinic, both["one"])
         c.plan = (c.plan or {}) | {"wa_number_id": "77"}
 
-    def send(words, n=[0]):
+    n = [0]
+
+    def send(words):
         n[0] += 1
         whatsapp.one("77", {"id": f"m{n[0]}", "from": "91" + A, "type": "text", "text": {"body": words}})
         with db.work() as s:

@@ -257,6 +257,31 @@ def search(s: Db, where, text: str = "", most: int = 40) -> list[Patient]:
     return list(s.scalars(select(Patient).where(Patient.id.in_(ids)).order_by(Patient.id.desc())))
 
 
+def way_open(b, source: str) -> None:
+    if not {"whatsapp": b.whatsapp, "call": b.calls, "online": b.online}.get(source, False):
+        raise Problem("This way of booking is switched off", 409, "off")
+    if b.paused:
+        raise Problem("Booking is paused now. Please ask the clinic", 409, "paused")
+
+
+def time_open(p: dict, now: datetime, early: bool) -> None:
+    if now < p["opens"] and not early:
+        raise Problem(f"Booking opens on {say_day(p['opens'].date())} at {say_time(p['opens'])}", 409, "early")
+    if now >= p["closes"]:
+        raise Problem("Booking is closed for this session", 409, "over")
+
+
+def token_left(s: Db, b, p: dict, source: str, doctor: Person, day: date, session_id: str) -> None:
+    """Some tokens are kept for people who walk in, and online may have its own limit."""
+    if p["booked"] >= p["most"] - b.keep_walkin:
+        raise Problem("All tokens are booked for this session", 409, "full")
+    if source == "online" and b.online_most is not None:
+        online = s.scalar(select(func.count()).where(Visit.doctor_id == doctor.id, Visit.day == day, Visit.session == session_id,
+                                                     Visit.source == "online", Visit.state.in_(ALIVE))) or 0
+        if online >= b.online_most:
+            raise Problem("All online tokens are booked for this session", 409, "full")
+
+
 def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, source: str, *, name: str = "",
          phone: str = "", age: int | None = None, sex: str = "", lang: str = "ta", reason: str = "",
          patient: Patient | None = None, early: bool = False) -> tuple[Visit, bool]:
@@ -272,10 +297,7 @@ def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, sour
     staff = source == "walkin"
     b = c.booking
     if not staff and not early:
-        if not {"whatsapp": b.whatsapp, "call": b.calls, "online": b.online}.get(source, False):
-            raise Problem("This way of booking is switched off", 409, "off")
-        if b.paused:
-            raise Problem("Booking is paused now. Please ask the clinic", 409, "paused")
+        way_open(b, source)
     row = counter_row(s, doctor, day, x.id)     # also locks this line until we are finished (Postgres)
     if s.get_bind().dialect.name == "postgresql":
         s.execute(select(Counter).where(Counter.doctor_id == doctor.id, Counter.day == day,
@@ -285,10 +307,7 @@ def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, sour
     if p["ends"] <= now:
         raise Problem("This session is over", 409, "over")
     if not staff:
-        if now < p["opens"] and not early:
-            raise Problem(f"Booking opens on {say_day(p['opens'].date())} at {say_time(p['opens'])}", 409, "early")
-        if now >= p["closes"]:
-            raise Problem("Booking is closed for this session", 409, "over")
+        time_open(p, now, early)
     if patient is None:
         patient = find_patient(s, clinic, name, phone, age, sex, lang, now)
     same = s.scalar(select(Visit).where(Visit.patient_id == patient.id, Visit.doctor_id == doctor.id, Visit.day == day,
@@ -296,14 +315,7 @@ def book(s: Db, clinic: Clinic, doctor_id: int, day: date, session_id: str, sour
     if same:
         return same, False
     if not staff:
-        if p["booked"] >= p["most"] - b.keep_walkin:
-            raise Problem("All tokens are booked for this session", 409, "full")
-        if source == "online" and b.online_most is not None:
-            online = s.scalar(select(func.count()).where(Visit.doctor_id == doctor.id, Visit.day == day,
-                                                         Visit.session == x.id, Visit.source == "online",
-                                                         Visit.state.in_(ALIVE))) or 0
-            if online >= b.online_most:
-                raise Problem("All online tokens are booked for this session", 409, "full")
+        token_left(s, b, p, source, doctor, day, x.id)
     number = s.execute(update(Counter).where(Counter.doctor_id == doctor.id, Counter.day == day, Counter.session == x.id)
                        .values(last=Counter.last + 1).returning(Counter.last)).scalar_one()
     v = Visit(code=security.code(), clinic_id=clinic.id, doctor_id=doctor.id, patient=patient, day=day, session=x.id,

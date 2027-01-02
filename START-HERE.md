@@ -4,7 +4,7 @@ Do these steps once. In every step, run one line, wait until it finishes, then r
 
 ## 1. Unzip
 
-Unzip `clinturn-1.7.0.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
+Unzip `clinturn-1.7.1.zip`. You get a folder named `clinturn`. Put it on the drive with free space.
 Open the folder, click the address bar at the top, type `powershell` and press Enter. A blue or black window opens, already inside the folder.
 
 ## 2. Check Python

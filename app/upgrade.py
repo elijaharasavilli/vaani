@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import Engine, inspect, select, text
+from sqlalchemy import Engine, column, inspect, select, table, text
 from sqlalchemy.schema import CreateColumn
 
 from . import config, vault
@@ -40,11 +40,11 @@ def lock_words(con) -> None:
             for c in cols:
                 con.execute(text(f"ALTER TABLE {t.name} ALTER COLUMN {c} TYPE TEXT USING {c}::text"))
         keys = [k.name for k in t.primary_key]
-        for row in con.execute(text(f"SELECT {', '.join(dict.fromkeys([*keys, *cols]))} FROM {t.name}")).mappings().all():
+        raw = table(t.name, *[column(x) for x in dict.fromkeys([*keys, *cols])])        # columns without a type: the words come as they lie there
+        for row in con.execute(select(raw)).mappings().all():
             new = {c: vault.lock_word(row[c]) for c in cols if row[c] and not row[c].startswith(vault.WORD)}
             if new:
-                con.execute(text(f"UPDATE {t.name} SET {', '.join(f'{c} = :new_{c}' for c in new)} WHERE {' AND '.join(f'{k} = :key_{k}' for k in keys)}"),
-                            {f"new_{c}": v for c, v in new.items()} | {f"key_{k}": row[k] for k in keys})
+                con.execute(raw.update().where(*[raw.c[k] == row[k] for k in keys]).values(new))
 
 
 def patient_numbers(con) -> None:

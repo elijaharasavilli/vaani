@@ -91,6 +91,81 @@ def sitting(real: datetime) -> Session:
     return Session(id="s1", name="Session 1", start=start.strftime("%H:%M"), end=end.strftime("%H:%M"))
 
 
+class Drawings:
+    """The same few drawings are used again, each photo is still its own file."""
+
+    def __init__(self, clinic: Clinic, rnd: random.Random):
+        self.clinic, self.rnd, self.sheets = clinic, rnd, {}
+
+    def picture(self, doc: Person, p: Patient, day) -> str:
+        k = (doc.id, p.id, day)
+        if k not in self.sheets:
+            self.sheets[k] = paper(self.clinic.name, doc.name, p.name, f"{p.age} / {p.sex}", service.say_day(day), self.rnd, service.conf(self.clinic).look.colour)
+        return photos.save(self.sheets[k], self.clinic.id)[0]
+
+
+def old_visits(s: Db, clinic: Clinic, first: Person, second: Person | None, pats: list[Patient], real: datetime, draw: Drawings) -> None:
+    for i, p in enumerate(pats[:20]):
+        doc = first if i % 3 or second is None or p.name == "Karthik" else second
+        for k in range(5 if p.name == "Karthik" else draw.rnd.randint(0, 3)):
+            day = (real - timedelta(days=21 + k * 74 + i)).date()
+            s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=p.id, visit_id=None, kind="slip" if k < 3 else "old", day=day,
+                       page=1, file=draw.picture(doc, p, day), added=datetime.combine(day, real.time()), from_patient=k == 3, star=False))
+
+
+def old_weeks(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, rnd: random.Random) -> None:
+    past = [Patient(clinic_id=clinic.id, name=f"{i} {n}", age=rnd.randint(4, 78), sex=x, phone=f"97900{k * 97 + j:05d}", lang="ta", created=real - timedelta(days=60))
+            for k, (n, _, x) in enumerate(NAMES) for j, i in enumerate(("S.", "M.", "P.", "V.", "J."))]
+    s.add_all(past)
+    s.flush()
+    history(s, clinic, doctors[:2], past, real, rnd)
+
+
+def tokens(s: Db, clinic: Clinic, doctors: list[Person], pats: list[Patient], day, sid: str) -> dict[int, list[Visit]]:
+    """Everybody books today, by all ways."""
+    first, second = doctors[0], doctors[1] if len(doctors) > 1 else None
+    order: dict[int, list[Visit]] = {d.id: [] for d in doctors[:2]}
+    for i, p in enumerate(pats):
+        doc = first if second is None or (i < 20 and p.name != "Mani") else second
+        v, _ = service.book(s, clinic, doc.id, day, sid, ("whatsapp", "call", "whatsapp", "online")[i % 4], patient=p)
+        v.reason = REASONS[i % len(REASONS)]
+        order[doc.id].append(v)
+    order[first.id][0].reason = REASONS[0]
+    return order
+
+
+def play(s: Db, clinic: Clinic, doc: Person, busy: bool, mine: list[Visit], hours: tuple[datetime, datetime], rnd: random.Random, at) -> None:
+    """The line of one doctor until now: people arrive, go in and come out."""
+    day, sid, (start, real) = mine[0].day, mine[0].session, hours
+    for i, v in enumerate(mine[:13 if busy else 9]):
+        if i == (4 if busy else 0):             # one person is missing in each line, to try the late rule
+            continue
+        at(start - timedelta(minutes=12) + timedelta(minutes=2 * i))
+        service.arrive(s, clinic, v)
+    t = start
+    for _ in range(7 if busy else 0):
+        t += min(timedelta(minutes=rnd.randint(4, 7)), (real - start) / 7)
+        t = t.replace(microsecond=0)
+        at(t)
+        cur = service.inside(service.visits(s, doc, day, sid))
+        service.call_next(s, clinic, doc, cur.id if cur else None)
+        s.flush()
+    out = [v for v in service.visits(s, doc, day, sid) if v.state == "counter"]
+    for v in out:                               # the last one is still at the counter
+        if not (busy and v.number == max(x.number for x in out)):
+            at(v.out_at + timedelta(minutes=3))
+            service.finish(s, clinic, v, service.fee_for(s, v), rnd.choice(["cash", "upi", "upi"]), day + timedelta(days=14) if v.id % 2 else None, "given")
+
+
+def photographed(s: Db, clinic: Clinic, first: Person, second: Person | None, seen: list[Visit], real: datetime, draw: Drawings) -> None:
+    day = real.date()
+    for n, v in enumerate(seen):                    # all photographed except two, to show the reminder
+        v.patient.consent, v.patient.consent_at = "yes", real
+        if n % 5:
+            doc = first if v.doctor_id == first.id else second
+            s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=v.patient_id, visit_id=v.id, kind="slip", day=day, page=1, file=draw.picture(doc, v.patient, day), added=real))
+
+
 def fill(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, past_weeks: bool = True) -> None:
     """Old visits, slips and a session that runs since 50 minutes, played through the real rules.
 
@@ -100,30 +175,14 @@ def fill(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, past_week
     midnight = datetime.combine(real.date(), datetime.min.time())
     start = datetime.combine(real.date(), datetime.strptime(service.conf(clinic).sessions[0].start, "%H:%M").time())
     first, second = doctors[0], doctors[1] if len(doctors) > 1 else None
-    sheets: dict[tuple, bytes] = {}
-
-    def picture(doc: Person, p: Patient, day) -> str:
-        """The same few drawings are used again, each photo is still its own file."""
-        k = (doc.id, p.id, day)
-        if k not in sheets:
-            sheets[k] = paper(clinic.name, doc.name, p.name, f"{p.age} / {p.sex}", service.say_day(day), rnd, service.conf(clinic).look.colour)
-        return photos.save(sheets[k], clinic.id)[0]
+    draw = Drawings(clinic, rnd)
     pats = [Patient(clinic_id=clinic.id, name=n, age=a, sex=x, phone=f"98400{10000 + i * 137:05d}", lang=("ta", "ta", "te", "en")[i % 4],
                     created=real - timedelta(days=200), allergy="Penicillin" if n == "Karthik" else "", old_done=i % 3 == 0) for i, (n, a, x) in enumerate(NAMES)]
     s.add_all(pats)
     s.flush()
-    for i, p in enumerate(pats[:20]):                   # old visits
-        doc = first if i % 3 or second is None or p.name == "Karthik" else second
-        for k in range(5 if p.name == "Karthik" else rnd.randint(0, 3)):
-            day = (real - timedelta(days=21 + k * 74 + i)).date()
-            s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=p.id, visit_id=None, kind="slip" if k < 3 else "old", day=day,
-                       page=1, file=picture(doc, p, day), added=datetime.combine(day, real.time()), from_patient=k == 3, star=False))
+    old_visits(s, clinic, first, second, pats, real, draw)
     if past_weeks:
-        past = [Patient(clinic_id=clinic.id, name=f"{i} {n}", age=rnd.randint(4, 78), sex=x, phone=f"97900{k * 97 + j:05d}", lang="ta", created=real - timedelta(days=60))
-                for k, (n, _, x) in enumerate(NAMES) for j, i in enumerate(("S.", "M.", "P.", "V.", "J."))]
-        s.add_all(past)
-        s.flush()
-        history(s, clinic, doctors[:2], past, real, rnd)
+        old_weeks(s, clinic, doctors, real, rnd)
     day, sid = real.date(), "s1"
 
     def at(t: datetime) -> None:                        # never yesterday and never the future, even at midnight
@@ -131,40 +190,12 @@ def fill(s: Db, clinic: Clinic, doctors: list[Person], real: datetime, past_week
     before = clock.playing.get()
     try:
         at(start - timedelta(minutes=40))
-        order: dict[int, list[Visit]] = {d.id: [] for d in doctors[:2]}
-        for i, p in enumerate(pats):
-            doc = first if second is None or (i < 20 and p.name != "Mani") else second
-            v, _ = service.book(s, clinic, doc.id, day, sid, ("whatsapp", "call", "whatsapp", "online")[i % 4], patient=p)
-            v.reason = REASONS[i % len(REASONS)]
-            order[doc.id].append(v)
-        order[first.id][0].reason = REASONS[0]
+        order = tokens(s, clinic, doctors, pats, day, sid)
         for doc in doctors[:2]:
-            busy = doc is first
-            for i, v in enumerate(order[doc.id][:13 if busy else 9]):
-                if i == (4 if busy else 0):             # one person is missing in each line, to try the late rule
-                    continue
-                at(start - timedelta(minutes=12) + timedelta(minutes=2 * i))
-                service.arrive(s, clinic, v)
-            t = start
-            for _ in range(7 if busy else 0):
-                t += min(timedelta(minutes=rnd.randint(4, 7)), (real - start) / 7)
-                t = t.replace(microsecond=0)
-                at(t)
-                cur = service.inside(service.visits(s, doc, day, sid))
-                service.call_next(s, clinic, doc, cur.id if cur else None)
-                s.flush()
-            out = [v for v in service.visits(s, doc, day, sid) if v.state == "counter"]
-            for v in out:                               # the last one is still at the counter
-                if not (busy and v.number == max(x.number for x in out)):
-                    at(v.out_at + timedelta(minutes=3))
-                    service.finish(s, clinic, v, service.fee_for(s, v), rnd.choice(["cash", "upi", "upi"]), day + timedelta(days=14) if v.id % 2 else None, "given")
+            play(s, clinic, doc, doc is first, order[doc.id], (start, real), rnd, at)
         clock.playing.set(real)
         seen = [v for doc in doctors[:2] for v in service.visits(s, doc, day, sid) if v.state == "done"]
-        for n, v in enumerate(seen):                    # all photographed except two, to show the reminder
-            v.patient.consent, v.patient.consent_at = "yes", real
-            if n % 5:
-                doc = first if v.doctor_id == first.id else second
-                s.add(Slip(clinic_id=clinic.id, doctor_id=doc.id, patient_id=v.patient_id, visit_id=v.id, kind="slip", day=day, page=1, file=picture(doc, v.patient, day), added=real))
+        photographed(s, clinic, first, second, seen, real, draw)
         service.arrive(s, clinic, next(v for v in order[first.id] if v.state == "booked"))
         some_new_things(s, clinic, first, pats, order[first.id], real)
         phone_calls(s, clinic, [v for v in order[first.id] if v.source == "call"], start - timedelta(minutes=48))

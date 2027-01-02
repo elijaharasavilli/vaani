@@ -2,7 +2,46 @@
 
 Tokens, slips and a private page for every doctor, for small clinics. Patients book by WhatsApp, a missed call or a poster; the slip prints when they walk in; the doctor writes with a pen and finds every old slip next time.
 
-New here? Read [START-HERE.md](START-HERE.md).
+![The front desk: the clinic now, today's queue, and the slip of the next patient](docs/front-desk.jpg)
+
+![The doctor's page: the patient inside, and every old slip](docs/doctor.jpg)
+
+Malar Clinic and everybody in these pictures are invented.
+
+## Features
+
+- **Booking** by WhatsApp words, a missed call, a web page or at the counter. One line for all of them.
+- **A fair queue.** A late person lets one more go in, then late and on time people take turns. Seniors can go sooner.
+- **Paper stays.** The slip prints when the patient walks in, the doctor writes with a pen, and a photo keeps it for the next visit.
+- **A private page for every doctor.** The counter sees today's slip only until the patient goes home. The owner sees numbers, not slips.
+- **Next visit.** The date comes from a tick on the slip, the message goes three days before, and the patient answers 1, 2 or 3.
+- **The waiting room TV** shows the token and says it.
+- **No internet for a while?** Next, slips and walk ins go on at the counter.
+- **Several branches,** one doctor in two of them, one WhatsApp number.
+
+## Install and run it
+
+You need Python 3.11 or newer. On Windows, in the folder of the project:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python start.py demo 18:50
+```
+
+Slower, with every step explained: [START-HERE.md](START-HERE.md). For a real server: [server/README.md](server/README.md). The names of all settings: [.env.example](.env.example).
+
+## How to use it, with an example
+
+1. Open http://localhost:8000/app. Clinic `malar-clinic`, password `malar-demo-1`. They belong to the invented demo only.
+2. Choose **Selvi**, the front desk, PIN `2580`. Pick a name under *To come* and press **Print slip**.
+3. Open a second, private window as **Dr. A. Kavitha**, same PIN. Her next patient and all the old slips are there. Press **Next**.
+4. Look at the front desk again: the line moved by itself.
+5. Sign in as the **Clinic owner** and open *Try it*. Write `hi` like a patient on WhatsApp, and book a token.
+
+## How it works
+
+One Python server (FastAPI) with one database: SQLite on a laptop, PostgreSQL if you like. The screens are Preact without a build step, and they hear every change at once over an open line. Names, phones and photos lie locked in the database. Each request is checked on the server: who is asking, from which clinic, and may this person see it.
 
 ## What is where
 
@@ -104,3 +143,5 @@ The answer is `{"action": "reject" | "say" | "end" | "none", "say": ["sentence"]
 - The set up pages of the owner and the home page are in English only (`SHOW` in `home.js` brings the home page languages back). The Tamil and Telugu words need a native reader.
 
 Preact, htm, jsQR (Apache 2.0), Lucide icons (ISC), Instrument Sans and Noto Sans (OFL) are included.
+
+Copyright Elijah Arasavilli. All rights reserved, see [LICENSE](LICENSE).

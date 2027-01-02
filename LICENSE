@@ -1,0 +1,10 @@
+Copyright (c) 2026-2027 Elijah Arasavilli. All rights reserved.
+
+The source code is public so that it can be read and reviewed. This is not an
+open source licence. Without written permission nobody may copy, change,
+publish, sell or run it, also not as a service for others.
+
+Ask for permission: https://elijaharasavilli.github.io
+
+The parts of others keep their own licences: Preact (MIT), htm (Apache 2.0),
+jsQR (Apache 2.0), Lucide icons (ISC), Instrument Sans and Noto Sans (SIL OFL).

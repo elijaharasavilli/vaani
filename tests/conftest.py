@@ -8,7 +8,6 @@ from datetime import date, datetime  # noqa: E402
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import text  # noqa: E402
 
 from app import clock, db, guard, security  # noqa: E402
 from app.main import app  # noqa: E402
@@ -30,13 +29,13 @@ def clinic():
     db.setup(os.environ.get("TEST_DATABASE_URL"))
     with db.engine.begin() as c:
         for t in reversed(Base.metadata.sorted_tables):
-            c.execute(text(f"DELETE FROM {t.name}"))
+            c.execute(t.delete())
     guard.hits.clear()
     guard.told.clear()
     at("07:00")
     ids = {}
     with db.work() as s:
-        for n, user in enumerate(("one", "two")):
+        for user in ("one", "two"):
             conf = ClinicSettings(sessions=[Session(id="m", name="Morning", start="07:10", end="09:40", days=[1, 3]),
                                             Session(id="n", name="Noon", start="12:00", end="14:00")])
             conf.langs = ["en", "ta", "te"]

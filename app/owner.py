@@ -113,6 +113,30 @@ class PersonEdit(BaseModel):
 OWNER_MAY_SET = {"sessions", "minutes_per_patient", "most", "fee", "follow_up_fee", "free_days", "slip"}
 
 
+def owner_settings(p: Person, settings: dict) -> DoctorSettings:
+    extra = set(settings) - OWNER_MAY_SET
+    if extra:
+        raise Problem(f"Only the doctor can change this: {', '.join(sorted(extra))}", 403)
+    try:
+        return DoctorSettings.model_validate((p.settings or {}) | settings)
+    except ValidationError as e:
+        raise Problem(e.errors()[0]["msg"].removeprefix("Value error, "), 422) from e
+
+
+def not_the_last_owner(w, p: Person) -> None:
+    owners = w.s.scalar(select(func.count()).where(Person.clinic_id == w.clinic.id, Person.role == "owner", Person.active))
+    if p.role == "owner" and owners == 1:
+        raise Problem("The clinic needs one owner")
+
+
+def another_letter(w, p: Person, letter: str, booked: bool) -> None:
+    if letter.upper() == p.letter:
+        return
+    if booked:
+        raise Problem("Patients already have tokens with the old letter. Change it when no tokens are booked", 409)
+    p.letter = free_letter(w, letter, p.id)
+
+
 @owner.patch("/people/{pid}")
 def person_edit(pid: int, body: PersonEdit, w: Me):
     w.need("owner")
@@ -120,30 +144,20 @@ def person_edit(pid: int, body: PersonEdit, w: Me):
     moved = 0
     booked = list(w.s.scalars(select(Visit).where(Visit.doctor_id == p.id, Visit.day >= w.now.date(), Visit.state == "booked")))
     if body.settings is not None and p.role == "doctor":
-        extra = set(body.settings) - OWNER_MAY_SET
-        if extra:
-            raise Problem(f"Only the doctor can change this: {', '.join(sorted(extra))}", 403)
-        try:
-            new = DoctorSettings.model_validate((p.settings or {}) | body.settings)
-        except ValidationError as e:
-            raise Problem(e.errors()[0]["msg"].removeprefix("Value error, "), 422) from e
+        new = owner_settings(p, body.settings)
         c = service.conf(w.clinic)
         moved = len([v for v in booked if v.session not in {x.id for x in sessions_on(v.day, c, new)}])
         if moved and not body.confirm:
             return {"saved": False, "patients": moved}
         p.settings = new.model_dump(mode="json")
     if body.active is False:
-        owners = w.s.scalar(select(func.count()).where(Person.clinic_id == w.clinic.id, Person.role == "owner", Person.active))
-        if p.role == "owner" and owners == 1:
-            raise Problem("The clinic needs one owner")
+        not_the_last_owner(w, p)
         if booked and not body.confirm:
             return {"saved": False, "patients": len(booked)}
         for d in w.s.scalars(select(Device).where(Device.person_id == p.id)):
             d.person_id = None
-    if body.letter is not None and p.role == "doctor" and body.letter.upper() != p.letter:
-        if booked:
-            raise Problem("Patients already have tokens with the old letter. Change it when no tokens are booked", 409)
-        p.letter = free_letter(w, body.letter, p.id)
+    if body.letter is not None and p.role == "doctor":
+        another_letter(w, p, body.letter, bool(booked))
     for k in ("name", "names", "treats", "degree", "reg_no", "room", "active"):
         val = getattr(body, k)
         if val is not None:

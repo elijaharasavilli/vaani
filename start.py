@@ -58,5 +58,6 @@ if __name__ == "__main__":
         admin.make("elijah", "all-clinics-1")
         print(f"\n  {brand.NAME}\n  On this laptop:   http://localhost:{port}/app\n  All clinics:      http://localhost:{port}/admin   (elijah, all-clinics-1)"
               f"\n  Home page:        http://localhost:{port}\n  On a phone, same Wi-Fi:  {here}/app\n\n  Keep this window open. To stop, press Ctrl and C.\n")
-    uvicorn.run("app.main:app", host="0.0.0.0", port=port, log_level="warning", proxy_headers=True,
+    uvicorn.run("app.main:app", host="0.0.0.0", port=port,  # noqa: S104 - the phones and the TV of the clinic open it over the Wi-Fi
+                log_level="warning", proxy_headers=True,
                 timeout_graceful_shutdown=2)     # open screens keep a line to the app, do not wait for them

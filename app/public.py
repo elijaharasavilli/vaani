@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as Db
 
-from . import config, db, guard, live, photos, security, service
+from . import db, guard, live, photos, security, service
 from .api import qr_svg, same_site
 from .guard import slow_down
 from .models import Clinic, Code, Feedback, Message, Person, Visit
